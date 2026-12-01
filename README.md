@@ -60,4 +60,4 @@ Start each description with what the skill does and when to use it, because Code
 2. Ask Orca where it reads skills: `orca skills install --skill orchestration --agent <name> --dry-run --json`. If it reports `~/.agents/skills`, the tool already sees the skills. Otherwise add its folder to `SPOKES` in `scripts/install_skills.py`.
 3. Run `uv run scripts/install_skills.py` on each machine.
 4. If the tool doesn't read `AGENTS.md`, add a one-line file that imports it to each project that uses the tool and to `template/`, the way `CLAUDE.md` contains `@AGENTS.md`. For example, Gemini CLI reads `GEMINI.md`, which supports the same import.
-5. To give the tool a role, name it in the project's Roles section. The skills never name a tool, so they stay as they are.
+5. To give the tool a role, name it in the project's Roles section, with the model and reasoning effort it should run on. Whoever starts that role passes them, so the tool doesn't fall back on whatever model it last used. The skills never name a tool or a model, so they stay as they are.
