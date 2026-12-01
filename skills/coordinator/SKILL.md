@@ -57,7 +57,7 @@ Use this body:
 <links to the issues, PRs and decisions this builds on>
 ```
 
-Reviews stop after three passes by default (see the `reviewer` skill). If the task is risky or unusually large, ask the owner whether it needs a different limit, and note it under Context.
+Reviews stop after three passes by default (see the `reviewer` skill). If the task is risky or unusually large, ask the owner whether it needs a different review limit, or a different model or effort for a role than the Roles section lists, and note any of these under Context.
 
 ## 4. Flag any decision for the pull request
 
@@ -65,6 +65,6 @@ If the task settles an architectural choice, say so in the issue and add an acce
 
 ## Hand-off
 
-Give the owner the issue number and the next step: a fresh session for the implementer the Roles section names starts from `main` on a short-lived branch and runs the `implementer` skill against that issue. Stay out of the implementation and the review, because their independence depends on it.
+Give the owner the issue number and the next step: a fresh session for the implementer the Roles section names, on the model and effort it lists (any value the issue sets for the implementer takes precedence), starts from `main` on a short-lived branch and runs the `implementer` skill against that issue. Stay out of the implementation and the review, because their independence depends on it.
 
 Don't write production code or open a branch for the change. If you find yourself editing source, stop.
