@@ -49,7 +49,7 @@ New issues for the owner: re-reviews only; unrelated defects noticed for the fir
 
 APPROVE means every criterion is met and the required verification passed. A finding is blocking only if it breaks a criterion or is a real correctness or data-safety problem.
 
-Deliver the report where the request says:
+Deliver the report to each place the request names:
 
 - **A pull request**: post a comment review. Agents usually work under the owner's GitHub account, and GitHub doesn't let an account approve or request changes on its own pull request, so `--approve` and `--request-changes` fail. The owner reads the verdict and decides the merge.
 
@@ -57,7 +57,7 @@ Deliver the report where the request says:
   gh pr review <N> --comment --body-file <review.md>
   ```
 
-- **No pull request, or you were dispatched as a worker**: return the same report through the channel you were given, such as your final worker report, and let the owner or coordinator route it.
+- **Whoever dispatched you**, such as the implementer: return the same report through the channel you were given, such as your final worker report. With no pull request, give it to the owner or coordinator to route.
 
 Send findings back to the writer, through the owner or coordinator if you have no direct route; don't commit fixes yourself. If a criterion itself looks wrong, raise it with the owner rather than reinterpreting it. Don't approve a change whose required verification you did not run.
 
