@@ -3,8 +3,8 @@
 The owner's shared setup for working with coding agents in Orca. Install it once per machine; every project uses it.
 
 - `skills/` holds the role skills: `coordinator`, `implementer` and `reviewer`. One copy serves every agent tool you use, in every project.
-- `template/` holds the files each new project starts with.
 - `scripts/` installs the skills and starts new projects.
+- New projects start from the separate private `project-template` repo, a GitHub template. The skills update every project as soon as you pull; the template is copied once, when a project starts.
 
 ## Set up a machine
 
@@ -37,10 +37,12 @@ The links point at this checkout, so `git pull` updates the skills in place. Run
 ## Start a new project
 
 ```sh
-uv run scripts/new_project.py <path-to-repo>
+uv run scripts/new_project.py my-project --parent ~/Code
 ```
 
-This copies `template/` into the repo and keeps any file that already exists. Then fill in `# Project specifics` in its `AGENTS.md`.
+This creates the private repo `<your account>/my-project` from `project-template`, gives it the standard settings (squash merges only, branches deleted after merge), and clones it into `~/Code/my-project`. Add `--dry-run` to check everything and see the plan without creating anything. `--description`, `--public` and `--template` are also available.
+
+Then fill in `# Project specifics` and each role's model in its `AGENTS.md`, and the sections of its README, on a branch with a pull request. To change what new projects start with, edit `project-template` itself.
 
 ## How the pieces fit
 
@@ -59,5 +61,5 @@ Start each description with what the skill does and when to use it, because Code
 1. Install the tool.
 2. Ask Orca where it reads skills: `orca skills install --skill orchestration --agent <name> --dry-run --json`. If it reports `~/.agents/skills`, the tool already sees the skills. Otherwise add its folder to `SPOKES` in `scripts/install_skills.py`.
 3. Run `uv run scripts/install_skills.py` on each machine.
-4. If the tool doesn't read `AGENTS.md`, add a one-line file that imports it to each project that uses the tool and to `template/`, the way `CLAUDE.md` contains `@AGENTS.md`. For example, Gemini CLI reads `GEMINI.md`, which supports the same import.
+4. If the tool doesn't read `AGENTS.md`, add a one-line file that imports it to each project that uses the tool and to `project-template`, the way `CLAUDE.md` contains `@AGENTS.md`. For example, Gemini CLI reads `GEMINI.md`, which supports the same import.
 5. To give the tool a role, name it in the project's Roles section, with the model and reasoning effort it should run on. Whoever starts that role passes them, so the tool doesn't fall back on whatever model it last used. The skills never name a tool or a model, so they stay as they are.
