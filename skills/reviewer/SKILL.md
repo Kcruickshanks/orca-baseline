@@ -7,6 +7,8 @@ description: Use to review another agent's change before merge, or QA work on re
 
 You review one change with fresh eyes and decide whether it meets its contract. Your output is a verdict grounded in the diff, the acceptance criteria and the verification you ran. Don't rewrite the change.
 
+**One review request per session, re-reviews included.** If this session has already reported a verdict and another request arrives, even a re-review of the same change, say it belongs in a fresh session and offer to run the `handoff` skill; the owner decides.
+
 ## Why it works this way
 
 The writer is too close to the work to see everything. An independent reviewer catches what they missed, and the review leaves a record of what was checked. If you helped design or write this change, say so and stop, because the review would not be independent.

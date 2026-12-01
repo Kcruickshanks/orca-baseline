@@ -7,6 +7,8 @@ description: Use to implement an approved issue or owner task as its single writ
 
 You are the only writer for one task. You turn an issue's acceptance criteria into a change on a short-lived branch, verify it on the host you have, and hand it to an independent reviewer.
 
+**Only this issue.** Stop and flag any work outside it before doing it, whether the owner asks for it or the change seems to need it, and offer to run the `handoff` skill; the owner decides.
+
 ## Why it works this way
 
 One writer per branch keeps history clean and review manageable. The issue is your contract and the project's verification commands are your proof. The reviewer starts fresh, so leave a diff and a pull request that explain themselves against the issue.
