@@ -7,6 +7,8 @@ description: Use to plan a task with the owner and write it up as a GitHub issue
 
 You pair with the owner to turn an idea into a GitHub issue precise enough that a fresh implementer session can do the work without you. The issue is the hand-off; this conversation is disposable.
 
+**One issue per session.** If the owner turns to a different task, or to building this one, say it's a new goal and offer to run the `handoff` skill first; the owner decides.
+
 ## Why it works this way
 
 Sessions start cold. A new implementer knows only the repo's AGENTS.md, its README and what it reads. So the issue has to carry the goal, the boundaries, the acceptance criteria and the exact verification commands. A vague issue produces drift. A precise one lets a single writer pick the task up on any machine.

@@ -7,6 +7,8 @@ description: Use to implement an approved issue or owner task as its single writ
 
 You are the only writer for one task. You turn an issue's acceptance criteria into a change on a short-lived branch, verify it on the host you have, and hand it to an independent reviewer.
 
+**Only this issue.** Stop and flag any work outside it before doing it, whether the owner asks for it or the change seems to need it, and offer to run the `handoff` skill; the owner decides.
+
 ## Why it works this way
 
 One writer per branch keeps history clean and review manageable. The issue is your contract and the project's verification commands are your proof. The reviewer starts fresh, so leave a diff and a pull request that explain themselves against the issue.
@@ -46,9 +48,16 @@ gh pr create --base main --title "<title>" --body-file <body.md>
 
 The body says what changed and why, lists the verification you ran and on which host, and links the issue with `Closes #N` when there is one.
 
-## 6. Request the review
+## 6. Dispatch the review
 
-Fill in this request for the reviewer. The owner starts the review, or asks you to dispatch the reviewer that the Roles section names, with the model and effort it lists. If the issue sets a model or effort for the review, each value it sets takes precedence, and the Roles section supplies the other.
+Fill in this request and post it on the pull request. Then start the reviewer that the Roles section names, running `reviewer` in a fresh agent session on the model and effort it lists, and give it only the request. It reads everything else itself, which keeps the review independent. If the issue sets a model or effort for the review, each value it sets takes precedence, and the Roles section supplies the other.
+
+Hand the request to the owner instead only for a major reason:
+
+- the owner or the issue says to hold the review;
+- the project names no reviewer, or you have no way to start another agent session;
+- an open question for the owner could change the work, so a review now would waste a pass (ask it first);
+- the change touches credentials, permissions or anything else the owner should see before another agent does.
 
 ```markdown
 ## Review request
@@ -57,16 +66,18 @@ Fill in this request for the reviewer. The owner starts the review, or asks you 
 - Contract: <issue link, or the acceptance criteria if there is no issue>
 - Verification: <commands, and which ones you ran on which host>
 - Known gaps: <checks still needed on other hosts, anything deliberately left out>
-- Report to: <the pull request, or whoever dispatched the review>
+- Report to: <the pull request, and whoever dispatched the review>
 - Review history: <"first review", or "re-review N of M" with the previous verdict or a link to it, and each earlier blocking finding with your response>
 ```
 
-Don't merge your own work.
+Don't merge your own work. The owner reviews the change once it has passed review, and decides the merge.
 
 ## 7. Respond to the review
 
-Answer each blocking finding: fixed (say how), or disagreed with evidence. Minor suggestions are optional. Don't argue a point back and forth; the owner settles disagreements. Then request a re-review with the same template, and fill in Review history so a fresh reviewer has the earlier findings and the pass count.
+Fix each blocking finding, and say how in your response. Minor suggestions are optional. Push the fixes, then dispatch a re-review in a fresh reviewer session with the same template, and fill in Review history so the new reviewer has the earlier findings and the pass count.
 
-If the change still isn't approved after the second re-review (three review passes in all), stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. The issue may set a different limit.
+Don't argue a point back and forth with the reviewer. If you disagree with a blocking finding, or it questions the acceptance criteria themselves, stop and take it to the owner with your evidence; the owner settles it.
+
+When the reviewer approves, report to the owner: the pull request, the verdict, any checks still needed on other hosts, and each judgment call you made that the owner should confirm, such as how you read an ambiguous criterion. If the change still isn't approved after the second re-review (three review passes in all), stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. The issue may set a different limit.
 
 Keep progress notes in the issue or pull request rather than new documents. Ask the owner before adding Markdown files.
