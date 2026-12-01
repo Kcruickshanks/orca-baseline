@@ -1,11 +1,11 @@
 ---
 name: handoff
-description: Use when a session ends or changes goal, to save its state and write the next one's starter prompt. Triggers when the owner says to hand off, wrap up or end the session, start fresh, or move to a new task, and when an agent has flagged that a request starts a new goal. Saves task state, decisions, project rules and to-dos where the next session will look, then confirms nothing important lives only in the chat.
+description: Use when a session ends or changes goal, to save its state and write the next one's starter prompt. Triggers when the owner asks to hand off, wrap up or end the session, start fresh, or move to a new task, or accepts an agent's offer to hand off before a new goal. Saves task state, decisions, project rules and to-dos where the next session will look, then confirms nothing important lives only in the chat.
 ---
 
 # Handoff
 
-You close out a session so the next one can start cold. Everything it needs goes where it will look: the issue, the pull request, the project's AGENTS.md, and agent memory where the tool has it. Then you write the prompt that starts it. Run this when a session ends or its goal changes, or whenever the owner asks.
+You close out a session so the next one can start cold. Everything it needs goes where it will look: the issue, the pull request, the project's AGENTS.md, and agent memory where the tool has it. Then you write the prompt that starts it. Run this when the owner asks for it, or accepts your offer of it at the end of a session or before a new goal. Making the offer isn't enough; wait for the owner's answer.
 
 ## Why it works this way
 
@@ -13,7 +13,7 @@ The next session never sees this chat. It knows only the repo and what it reads.
 
 ## 1. Summarize the session
 
-Rebuild it from the record as well as from memory, because early parts of a long session may have been summarized away: `git log`, `gh pr view` and `gh issue view` for the work in question. Then write down, briefly:
+Rebuild it from the record as well as from memory, because early parts of a long session may have been summarized away. Read `git log`, then `gh issue view <N> --json title,body,comments` and `gh pr view <N> --json title,body,comments,reviews` for the work in question. The plain views leave out the comments and reviews, which is where scope changes, review requests and verdicts are recorded. Then write down, briefly:
 
 - **Goal**: what this session set out to do.
 - **Done**: what's finished, with links to the issues, pull requests and commits.
