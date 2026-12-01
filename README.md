@@ -1,0 +1,63 @@
+# orca-baseline
+
+The owner's shared setup for working with coding agents in Orca. Install it once per machine; every project uses it.
+
+- `skills/` holds the role skills: `coordinator`, `implementer` and `reviewer`. One copy serves every agent tool you use, in every project.
+- `template/` holds the files each new project starts with.
+- `scripts/` installs the skills and starts new projects.
+
+## Set up a machine
+
+You need Git, [uv](https://docs.astral.sh/uv/), the GitHub CLI signed in to your account (to clone this private repo), and the agent tools you use. From this repo's root:
+
+```sh
+uv run scripts/install_skills.py
+```
+
+The installer links each skill into `~/.agents/skills`, the shared folder that Codex, GitHub Copilot, OpenCode and Goose read directly. Tools that read only their own folder also get a link there, if they're installed: Claude Code (`~/.claude/skills`, which Orca's Claude profiles also reach), Cursor (`~/.cursor/skills`) and Antigravity (`~/.gemini/config/skills`). On Windows the links are directory junctions, created without the Command Prompt, so they need neither admin rights nor Developer Mode. On macOS they are symlinks.
+
+The installer then checks what each tool can see: that each link resolves, that each Orca Claude profile reaches the skills, and that Codex lists them. Each line reads `ok`, `FAILED` or `skipped`:
+
+- `FAILED` means an installed tool can't see a skill, or its check couldn't run. The installer exits with an error.
+- `skipped` means a tool or Orca wasn't found, so nothing about it was verified. The summary at the end lists every skipped check. If you use a skipped tool anyway, open a new session of it and confirm it lists the skills.
+
+Start new agent sessions afterward; sessions that are already open don't pick up new skills. On macOS, Orca's Claude profile location hasn't been confirmed yet. If that check fails or is skipped on a Mac that runs Orca, open a new Orca Claude session and confirm it lists the skills.
+
+Running it again changes only what's missing and removes links left by skills you renamed or deleted. Other options:
+
+| Option | Effect |
+| --- | --- |
+| `--check` | Report what each agent can see, without changing anything |
+| `--dry-run` | Show the plan without changing anything |
+| `--force` | Replace links that point somewhere else; real folders are never replaced |
+| `--uninstall` | Remove the links that point into this checkout |
+
+The links point at this checkout, so `git pull` updates the skills in place. Run the installer again after pulling a new or renamed skill, or after installing another agent tool. To move this checkout, run `--uninstall`, move it, then install again.
+
+## Start a new project
+
+```sh
+uv run scripts/new_project.py <path-to-repo>
+```
+
+This copies `template/` into the repo and keeps any file that already exists. Then fill in `# Project specifics` in its `AGENTS.md`.
+
+## How the pieces fit
+
+- Each project's `AGENTS.md` holds its specifics: setup and verification commands, data rules, design docs and the decision log. Codex reads it directly. Claude Code reads it through `CLAUDE.md`, which contains `@AGENTS.md`.
+- The role skills hold the workflow: scoping a task into an issue, implementing it on a branch, and reviewing it independently. They read the project's `AGENTS.md` for specifics, so one copy serves every project.
+- GitHub issues and pull requests carry each task between sessions, so every session can start fresh.
+
+## Change a skill
+
+Edit `skills/<name>/SKILL.md`, commit, push, and pull on your other machines. Keep skills project- and tool-neutral: commands belong in each project's `AGENTS.md`, and which tool plays which role belongs in its Roles section.
+
+Start each description with what the skill does and when to use it, because Codex shows only about the first 100 characters. Never put ` #` in a description: YAML reads it as the start of a comment and drops the rest.
+
+## Add an agent tool
+
+1. Install the tool.
+2. Ask Orca where it reads skills: `orca skills install --skill orchestration --agent <name> --dry-run --json`. If it reports `~/.agents/skills`, the tool already sees the skills. Otherwise add its folder to `SPOKES` in `scripts/install_skills.py`.
+3. Run `uv run scripts/install_skills.py` on each machine.
+4. If the tool doesn't read `AGENTS.md`, add a one-line file that imports it to each project that uses the tool and to `template/`, the way `CLAUDE.md` contains `@AGENTS.md`. For example, Gemini CLI reads `GEMINI.md`, which supports the same import.
+5. To give the tool a role, name it in the project's Roles section. The skills never name a tool, so they stay as they are.
