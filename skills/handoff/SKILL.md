@@ -1,11 +1,11 @@
 ---
 name: handoff
-description: Use when a session ends or changes goal, to save its state and write the next one's starter prompt. Triggers when the owner asks to hand off, wrap up or end the session, start fresh, or move to a new task, or accepts an agent's offer to hand off before a new goal. Saves task state, decisions, project rules and to-dos where the next session will look, then confirms nothing important lives only in the chat.
+description: Use when a session ends or changes goal, to save its state and write the next one's starter prompt. Triggers when the owner asks to hand off, wrap up or end the session, or start fresh in a new session, or accepts an agent's offer to hand off. A request to move to a new task calls for the offer, not the handoff. Saves task state, decisions, project rules and to-dos where the next session will look, then confirms nothing important lives only in the chat.
 ---
 
 # Handoff
 
-You close out a session so the next one can start cold. Everything it needs goes where it will look: the issue, the pull request, the project's AGENTS.md, and agent memory where the tool has it. Then you write the prompt that starts it. Run this when the owner asks for it, or accepts your offer of it at the end of a session or before a new goal. Making the offer isn't enough; wait for the owner's answer.
+You close out a session so the next one can start cold. Everything it needs goes where it will look: the issue, the pull request, the project's AGENTS.md, and agent memory where the tool has it. Then you write the prompt that starts it. Run this when the owner asks for it, or accepts your offer of it at the end of a session or before a new goal. Making the offer isn't enough, and neither is a request to move to another task; wait for the owner's answer.
 
 ## Why it works this way
 
