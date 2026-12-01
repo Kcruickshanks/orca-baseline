@@ -1,0 +1,56 @@
+---
+name: handoff
+description: Use when a session ends or changes goal, to save its state and write the next one's starter prompt. Triggers when the owner says to hand off, wrap up or end the session, start fresh, or move to a new task, and when an agent has flagged that a request starts a new goal. Saves task state, decisions, project rules and to-dos where the next session will look, then confirms nothing important lives only in the chat.
+---
+
+# Handoff
+
+You close out a session so the next one can start cold. Everything it needs goes where it will look: the issue, the pull request, the project's AGENTS.md, and agent memory where the tool has it. Then you write the prompt that starts it. Run this when a session ends or its goal changes, or whenever the owner asks.
+
+## Why it works this way
+
+The next session never sees this chat. It knows only the repo and what it reads. Long sessions also get summarized, so a decision that lives only in the chat gets lost, or carried forward on a wrong assumption. Saving each item where its next reader will look lets every session start fresh without losing anything.
+
+## 1. Summarize the session
+
+Rebuild it from the record as well as from memory, because early parts of a long session may have been summarized away: `git log`, `gh pr view` and `gh issue view` for the work in question. Then write down, briefly:
+
+- **Goal**: what this session set out to do.
+- **Done**: what's finished, with links to the issues, pull requests and commits.
+- **Decisions**: each choice made, and why.
+- **Open questions**: what's undecided, and who decides it.
+- **Next steps**: in order, with the role that takes each one.
+
+## 2. Save each item where its next reader will look
+
+- **Task state** (what's done, open questions, next steps): a comment on the issue or pull request, with `gh issue comment <N> --body-file <file>` or `gh pr comment <N> --body-file <file>`. If the work has no issue or pull request yet, ask the owner whether to open an issue for it.
+- **Durable project rules** (how the project works from now on): AGENTS.md, or the decision log it names, through a branch and pull request, once the owner agrees. Add the rule to your own open pull request if it belongs there. Record it as an owner to-do instead if you're a coordinator or reviewer, since those roles don't write changes, or if writing it would mean using another session's branch.
+- **Owner to-dos**: in an issue, where the owner picks work.
+- **Agent memory**, if your tool has it: what you learned about how the owner likes to work. Task state belongs on the issue and project rules in AGENTS.md, because the next session may run in another tool or on another machine.
+
+Don't start a new document for the handoff. Ask the owner before adding Markdown files.
+
+## 3. Write the starter prompt
+
+Write the prompt that starts the next session. Name:
+
+- the role skill to run, if the next step belongs to a role;
+- the issue or pull request it works from;
+- what to read first: the handoff comment, then the files, pull requests or decisions it builds on;
+- the agent, model and effort to start it on, if the project's Roles section lists them for that role. Any value the issue sets takes precedence. The model is chosen when the session starts, so put it above the prompt rather than in it.
+
+```text
+Start: <agent> on <model>, <effort> effort
+---
+Run the `<role>` skill for <issue or pull request link>.
+Read first: <handoff comment link>, then <files or links>.
+Next step: <the first thing to do>.
+```
+
+Add the prompt to the task-state comment as well, so it isn't only in the chat.
+
+## 4. Confirm nothing lives only in the chat
+
+Go through the summary from step 1 item by item. Each one is now in a comment, a pull request, an issue or agent memory, or the owner has said it needn't be kept. Tell the owner where each item went, with links, and end with the starter prompt.
+
+The next goal starts in a fresh session unless the owner decides otherwise.
