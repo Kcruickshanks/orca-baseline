@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.12"
+# requires-python = ">=3.13"
 # ///
 """Create a private GitHub repo from your project template, set it up, and clone it.
 
@@ -13,6 +13,7 @@ template, and clones the repo into that folder.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shlex
 import shutil
@@ -45,32 +46,55 @@ def show(prefix: str, args: list[str]) -> None:
     print(f"{prefix}: {shlex.join(['gh', *args])}")
 
 
-def prepare_destination(destination: Path) -> list[Path]:
-    """Create the destination folder, and any missing parents, before touching GitHub.
+def check_destination(destination: Path) -> list[Path]:
+    """Check, without changing anything, that destination can become a new folder here.
 
-    Returns the folders this created, deepest first, so they can be removed again.
-    Raises ValueError if the path can't be a folder on this machine.
+    Returns the folders a real run will create, outermost first. Raises ValueError if
+    the path can't work on this machine.
     """
-    if destination.exists() or destination.is_symlink():
+    # lexists also sees broken links and junctions, which exists() treats as absent.
+    if os.path.lexists(destination):
         raise ValueError(f"{destination} already exists; choose another name or --parent.")
-    missing: list[Path] = []
-    probe = destination
-    while not probe.exists():
+    isreserved = getattr(os.path, "isreserved", None)  # Windows only
+    if isreserved is not None and isreserved(str(destination)):
+        raise ValueError(f"{destination} uses a name this machine reserves; choose another name or --parent.")
+    missing = [destination]
+    probe = destination.parent
+    while not os.path.lexists(probe):
+        if probe.parent == probe:
+            raise ValueError(f"{probe} doesn't exist on this machine; choose another --parent.")
         missing.append(probe)
         probe = probe.parent
     if not probe.is_dir():
-        raise ValueError(f"{probe} is a file, not a folder; choose another --parent.")
-    try:
-        destination.mkdir(parents=True)
-    except OSError as error:
-        remove_created(missing)
-        raise ValueError(f"Can't create the folder {destination} on this machine ({error}); choose another name or --parent.")
-    return missing
+        raise ValueError(f"{probe} is not a folder; choose another --parent.")
+    return list(reversed(missing))
+
+
+def create_destination(folders: list[Path]) -> list[Path]:
+    """Create the folders, outermost first. Return only the ones this run created.
+
+    A parent that another process creates meanwhile is used but not claimed, so cleanup
+    never removes it. If the destination itself appears meanwhile, the run stops.
+    """
+    created: list[Path] = []
+    for folder in folders:
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            if folder != folders[-1] and folder.is_dir():
+                continue
+            remove_created(created)
+            raise ValueError(f"{folder} appeared while preparing it; choose another name or --parent.")
+        except OSError as error:
+            remove_created(created)
+            raise ValueError(f"Can't create the folder {folder} on this machine ({error}); choose another name or --parent.")
+        created.append(folder)
+    return created
 
 
 def remove_created(created: list[Path]) -> None:
-    """Remove folders this script created, deepest first, if they're still empty."""
-    for folder in created:
+    """Remove folders this run created, deepest first, if they're still empty."""
+    for folder in reversed(created):
         try:
             folder.rmdir()
         except OSError:
@@ -113,8 +137,8 @@ def main() -> int:
 
     if GH is None:
         sys.exit("The GitHub CLI (gh) isn't on PATH. Install it and sign in with `gh auth login`.")
-    if not NAME.match(args.name):
-        sys.exit("Repo names may use only letters, digits, '.', '-' and '_'.")
+    if not NAME.match(args.name) or args.name in {".", ".."}:
+        sys.exit("Repo names may use only letters, digits, '.', '-' and '_', and can't be '.' or '..'.")
 
     try:
         owner = gh("api", "user", "--jq", ".login", capture=True)
@@ -127,7 +151,7 @@ def main() -> int:
     repo = f"{owner}/{args.name}"
     destination = args.parent.expanduser().resolve() / args.name
     try:
-        created = prepare_destination(destination)
+        folders = check_destination(destination)
     except ValueError as error:
         sys.exit(str(error))
 
@@ -138,12 +162,17 @@ def main() -> int:
     clone = ["repo", "clone", repo, str(destination)]
 
     if args.dry_run:
-        remove_created(created)
         print(f"checked: {destination} can be created on this machine")
+        print(f"would create {len(folders)} folder(s), ending with {destination}")
         show("would run", create)
         show("would run", edit)
         print(f"would wait for GitHub to copy {template}, then run: {shlex.join(['gh', *clone])}")
         return 0
+
+    try:
+        created = create_destination(folders)
+    except ValueError as error:
+        sys.exit(str(error))
 
     remote_created = False
     try:
