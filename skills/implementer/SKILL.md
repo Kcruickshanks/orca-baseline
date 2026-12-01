@@ -48,7 +48,7 @@ The body says what changed and why, lists the verification you ran and on which 
 
 ## 6. Request the review
 
-Fill in this request for the reviewer. The owner starts the review, or asks you to dispatch the reviewer that the Roles section names, with the model and effort it lists. An issue that names a different model for the review takes precedence.
+Fill in this request for the reviewer. The owner starts the review, or asks you to dispatch the reviewer that the Roles section names, with the model and effort it lists. If the issue sets a model or effort for the review, each value it sets takes precedence, and the Roles section supplies the other.
 
 ```markdown
 ## Review request

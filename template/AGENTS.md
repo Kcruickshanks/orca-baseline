@@ -20,7 +20,7 @@ The role skills read this section. Fill it in when the project starts.
 
 Each session plays one role for one task. The role skills (`coordinator`, `implementer`, `reviewer`) come from the owner's `orca-baseline` repo, installed once per machine for Claude Code and Codex. They read this file for project specifics.
 
-Add the model and reasoning effort each role runs on, for example "Codex (`<model>`, xhigh effort)". Whoever starts a session passes them, so the session doesn't inherit whatever model an earlier chat used. An issue can name a different model for its task.
+Add the model and reasoning effort each role runs on, for example "Codex (`<model>`, xhigh effort)". Whoever starts a session passes them, so the session doesn't inherit whatever model an earlier chat used. An issue can set a different model or effort for a role in its task: each value the issue sets takes precedence, and this section supplies any value it leaves out.
 
 - **Owner / Coordinator**: the human. Sets scope, picks the next task, approves new documents and decides merges. Agents do not self-assign work. Shapes each task into a GitHub issue with a Claude session running `coordinator`.
 - **Implementer**: Claude Code running `implementer`. Works one issue on a short-lived branch from `main`. One writer per task.
