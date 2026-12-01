@@ -40,7 +40,7 @@ The links point at this checkout, so `git pull` updates the skills in place. Run
 uv run scripts/new_project.py my-project --parent ~/Code
 ```
 
-This creates the private repo `<your account>/my-project` from `project-template`, gives it the standard settings (squash merges only, branches deleted after merge), and clones it into `~/Code/my-project`. Add `--dry-run` to check everything and see the plan without creating anything. `--description`, `--public` and `--template` are also available.
+This creates the private repo `<your account>/my-project` from `project-template`, gives it the standard settings (squash merges only, branches deleted after merge), and clones it into `~/Code/my-project`. It checks the template and creates the local folder before changing anything on GitHub, so a bad name or path stops it early. If a later step fails, it removes the empty folder and prints the commands to finish by hand. Add `--dry-run` to check everything and see the plan without creating anything. `--description`, `--public` and `--template` are also available.
 
 Then fill in `# Project specifics` and each role's model in its `AGENTS.md`, and the sections of its README, on a branch with a pull request. To change what new projects start with, edit `project-template` itself.
 
