@@ -163,20 +163,20 @@ def permanent_skills() -> Path | None:
 
 
 def missing_skill_links() -> list[str]:
-    """Each skill link install_skills.py would add or fix here, as '<agent>: <link>'. Empty when all are in place.
+    """Each skill link install_skills.py would add or fix here, as '<agent>: <link>'.
 
-    Compares against the permanent checkout's skills (see permanent_skills). If those can't be
-    confirmed, or hold no skills, every link counts as missing, so the installer runs and, from a
-    worktree, refuses.
+    Empty when every link is in place. None when there is nothing confirmed to compare against:
+    the permanent checkout's skills (see permanent_skills) can't be confirmed, or hold no skills.
+    The worktree's own skills never stand in for them, so an unconfirmed installation can't pass
+    as a complete one.
     """
     root = permanent_skills()
     skills = sorted(p for p in root.iterdir() if (p / "SKILL.md").is_file()) if root is not None and root.is_dir() else []
-    folders = install_skills.agent_folders()
     if not skills:
-        return [f"{agent}: {folder / skill.name}" for agent, folder in folders.items() for skill in install_skills.skill_dirs()]
+        return None
     return [
         f"{agent}: {folder / skill.name}"
-        for agent, folder in folders.items()
+        for agent, folder in install_skills.agent_folders().items()
         for skill in skills
         if not install_skills.resolves_to(folder / skill.name, skill)
     ]
@@ -187,17 +187,25 @@ def ensure_skills(dry_run: bool) -> None:
 
     A dry run shows the installer's plan instead. Skips the installer's Codex catalog check,
     which is slow. Raises RuntimeError, before anything is created, if the installer refuses
-    (from a git worktree) or reports a conflict.
+    (from a git worktree), reports a conflict, or has no skills to link, or if the skills still
+    aren't confirmed after it runs.
     """
     missing = missing_skill_links()
-    if not missing:
+    if missing == []:
         print("checked: the role skills are installed on this machine")
         return
-    print(f"the role skills are missing {len(missing)} link(s) on this machine")
+    if missing is None:
+        print("the role skills can't be confirmed on this machine: no permanent checkout with skills to compare the links against")
+    else:
+        print(f"the role skills are missing {len(missing)} link(s) on this machine")
+    worktree, checkout = install_skills.linked_worktree()
+    if missing is None and not worktree:
+        # This is the permanent checkout, but its skills folder is missing or empty: there is nothing to install.
+        stop = "so a real run would stop here." if dry_run else "Nothing was created."
+        raise RuntimeError(f"{install_skills.SKILLS} holds no skills to link, {stop}")
     if dry_run:
-        worktree, checkout = install_skills.linked_worktree()
         if worktree:
-            for link in missing:
+            for link in missing or []:
                 print(f"  missing   {link}")
             common = git_common_dir(install_skills.REPO)
             confirmed = checkout is not None and common is not None and is_permanent_checkout(checkout, common)
@@ -220,6 +228,8 @@ def ensure_skills(dry_run: bool) -> None:
         raise RuntimeError(f"The installer stopped ({error}). Nothing was created.") from None
     if problems:
         raise RuntimeError(f"The installer reported {problems} conflict(s) above. Nothing was created; fix them and rerun.")
+    if missing_skill_links() != []:
+        raise RuntimeError("The installer finished, but the role skills still can't be confirmed on this machine. Nothing was created.")
     print()
 
 
