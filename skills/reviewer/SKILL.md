@@ -47,7 +47,7 @@ Keep your depth, and follow each problem as far as it goes. Then, before you mak
 
 - **Preconditions and reachability.** State what the failure needs, such as a host, a layout, an input or a state. Answer whether the supported setup reaches it: *yes*, *no* or *unsure*. Cite the evidence for the answer: the documented command, the code path, or the guarantee that produces the precondition or rules it out.
 - **The failure, not the demonstration.** You may have shown the failure through an unusual setup. Ask whether a supported path reaches the same failure. If one does, the finding blocks; name that path.
-- **No.** The finding doesn't block. List it under "Outside the supported setup" with its preconditions, for the owner to decide on.
+- **No.** Unless an exception applies, the finding doesn't block: list it under "Outside the supported setup" with its preconditions, for the owner to decide on.
 - **Unsure.** The finding stays blocking. Say what would settle it.
 - **Exceptions.** Data loss, security holes, leaked credentials, and destructive or irreversible actions block even when unlikely, whatever the answer. Name the exception in the finding. Input that crosses a trust boundary, from users, the network or files from others, always counts as reachable.
 
@@ -61,14 +61,14 @@ Use this format:
 Verdict: APPROVE | CHANGES REQUESTED
 Host: <where you ran checks>
 Checked: one line per criterion, with the evidence
-Blocking findings: numbered; file:line, the criterion it breaks, why, its preconditions, whether the supported setup reaches them (yes or unsure) or the exception that applies, with the evidence, and a suggested direction
+Blocking findings: numbered; file:line, the criterion it breaks, why, its preconditions, whether the supported setup reaches them (yes, no or unsure) with the evidence, any exception that applies, and a suggested direction
 Non-blocking suggestions: numbered
-Outside the supported setup: numbered; findings the supported setup can't reach, each with its preconditions and the evidence, for the owner to decide on
+Outside the supported setup: numbered; findings the supported setup can't reach and no exception covers, each with its preconditions and the evidence, for the owner to decide on
 Checks still needed: exact commands for hosts you couldn't use
 New issues for the owner: re-reviews only; unrelated defects noticed for the first time
 ```
 
-APPROVE means every criterion is met and the required verification passed. A finding is blocking only if it breaks a criterion or is a real correctness or data-safety problem, and step 4 keeps it blocking. Findings outside the supported setup don't prevent an APPROVE.
+APPROVE means every criterion is met and the required verification passed. A finding is blocking only if it breaks a criterion or is a real correctness or data-safety problem, and step 4 keeps it blocking. Findings listed under "Outside the supported setup" don't prevent an APPROVE.
 
 Deliver the report to each place the request names:
 
