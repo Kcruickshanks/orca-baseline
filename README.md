@@ -41,6 +41,7 @@ The workflow also relies on these Orca settings. Orca keeps settings per machine
 - **Workspace cleanup**: turn on Delete merged workspaces, Delete finished automation workspaces and Delete released orchestration worker workspaces. Turn on Delete unchanged workspaces, after 1 day.
 - **Keep computer awake while agents run**: on.
 - **Notifications**: on for "agent needs input" and "task complete".
+- **Built-in browser**: sign in to GitHub in Orca's browser, so it can show a private repo's pull requests. The implementer opens an approved change's diffs there for you.
 - **Base branch**: each repo's is `origin/main`, so new workspaces start from `main` on GitHub. Run `orca repo set-base-ref --repo name:<repo> --ref origin/main` once per repo on each machine, for this repo, `project-template` and each project.
 
 After each Orca update, run `orca skills update --all`, so Orca's own `orchestration` and `orca-cli` guides match its CLI.
