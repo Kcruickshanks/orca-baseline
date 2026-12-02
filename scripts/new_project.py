@@ -122,19 +122,30 @@ def git_common_dir(checkout: Path) -> Path | None:
         return None
 
 
-def permanent_skills() -> Path | None:
-    """The skills folder the links should point at: the permanent checkout's. None if it can't be found.
+def is_permanent_checkout(candidate: Path, common: Path) -> bool:
+    """Whether candidate is a permanent checkout, with this project's installer, of the repository whose git folder is common.
 
-    From the permanent checkout, that is its own. From a linked worktree, it is the checkout that
-    commondir names. A worktree of a --separate-git-dir clone has a commondir that names the shared
-    git folder rather than a checkout, so there it is where the existing links point, provided
-    that is a permanent checkout of this same repository. Links into a worktree never qualify.
+    A folder that git's layout merely suggests doesn't count. The git folder of a
+    --separate-git-dir clone can sit anywhere, even in a folder named .git, so the folder that
+    holds it may be no checkout at all.
     """
-    worktree, checkout = install_skills.linked_worktree()
-    if not worktree:
+    return (
+        (candidate / "scripts" / "install_skills.py").is_file()
+        and install_skills.linked_worktree(candidate) == (False, None)
+        and git_common_dir(candidate) == common
+    )
+
+
+def permanent_skills() -> Path | None:
+    """The skills folder the links should point at, the permanent checkout's, or None if that can't be confirmed.
+
+    From the permanent checkout, that is its own. From a linked worktree, it is where the existing
+    links point, if that is a permanent checkout of this same repository (see is_permanent_checkout).
+    Links into a worktree never qualify. The checkout install_skills.linked_worktree() infers from
+    commondir isn't used: for a --separate-git-dir clone it can be the folder that holds the git folder.
+    """
+    if not install_skills.linked_worktree()[0]:
         return install_skills.SKILLS
-    if checkout is not None:
-        return checkout / "skills"
     common = git_common_dir(install_skills.REPO)
     shared = install_skills.agent_folders()["shared"]
     if common is None or not shared.is_dir():
@@ -146,12 +157,7 @@ def permanent_skills() -> Path | None:
             target = link.resolve(strict=True)
         except OSError:
             continue
-        candidate = target.parent.parent
-        if (
-            target.parent.name == "skills"
-            and install_skills.linked_worktree(candidate) == (False, None)
-            and git_common_dir(candidate) == common
-        ):
+        if target.parent.name == "skills" and (target / "SKILL.md").is_file() and is_permanent_checkout(target.parent.parent, common):
             return target.parent
     return None
 
@@ -160,16 +166,19 @@ def missing_skill_links() -> list[str]:
     """Each skill link install_skills.py would add or fix here, as '<agent>: <link>'. Empty when all are in place.
 
     Compares against the permanent checkout's skills (see permanent_skills). If those can't be
-    found, every link counts as missing, so the installer runs and, from a worktree, refuses.
+    confirmed, or hold no skills, every link counts as missing, so the installer runs and, from a
+    worktree, refuses.
     """
     root = permanent_skills()
-    found = root is not None and root.is_dir()
-    skills = sorted(p for p in root.iterdir() if (p / "SKILL.md").is_file()) if found else install_skills.skill_dirs()
+    skills = sorted(p for p in root.iterdir() if (p / "SKILL.md").is_file()) if root is not None and root.is_dir() else []
+    folders = install_skills.agent_folders()
+    if not skills:
+        return [f"{agent}: {folder / skill.name}" for agent, folder in folders.items() for skill in install_skills.skill_dirs()]
     return [
         f"{agent}: {folder / skill.name}"
-        for agent, folder in install_skills.agent_folders().items()
+        for agent, folder in folders.items()
         for skill in skills
-        if not (found and install_skills.resolves_to(folder / skill.name, skill))
+        if not install_skills.resolves_to(folder / skill.name, skill)
     ]
 
 
@@ -190,7 +199,9 @@ def ensure_skills(dry_run: bool) -> None:
         if worktree:
             for link in missing:
                 print(f"  missing   {link}")
-            where = f": {checkout}" if checkout else ", the clone that stays on main"
+            common = git_common_dir(install_skills.REPO)
+            confirmed = checkout is not None and common is not None and is_permanent_checkout(checkout, common)
+            where = f": {checkout}" if confirmed else ", the clone that stays on main"
             raise RuntimeError(
                 f"{install_skills.REPO} is a git worktree, and the installer won't change links from one, so a real run "
                 f"would stop here. Run from the permanent checkout{where}"
@@ -204,7 +215,7 @@ def ensure_skills(dry_run: bool) -> None:
     try:
         problems = install_skills.install(dry_run=False, force=False)
     except install_skills.WorktreeError as error:
-        raise RuntimeError(f"{error}\nNothing was created. Run new_project.py from there too.") from None
+        raise RuntimeError(f"{error}\nNothing was created. Run new_project.py from the permanent checkout too.") from None
     except OSError as error:
         raise RuntimeError(f"The installer stopped ({error}). Nothing was created.") from None
     if problems:
