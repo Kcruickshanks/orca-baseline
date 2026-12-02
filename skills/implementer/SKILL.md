@@ -87,9 +87,9 @@ Keep progress notes in the issue or pull request rather than new documents. Ask 
 
 Merge only when the owner tells you to. Then, in order:
 
-1. Check the latest review verdict with `gh pr view <N> --json reviews,comments`. If it isn't APPROVE, say so and wait for the owner to confirm.
-2. Merge with `gh pr merge <N> --squash`. If the owner has already merged it, go on to the next step. Confirm that `gh pr view <N> --json state,mergeCommit` shows `MERGED`.
+1. Check the latest review verdict and the commit it covers with `gh pr view <N> --json reviews,comments,headRefOid`. Each review records its commit in `commit.oid`. If the verdict isn't APPROVE, or the commit it covers isn't `headRefOid`, say so and wait for the owner to confirm. The commit the approval covers, or the one the owner confirms, is the one you merge.
+2. Merge with `gh pr merge <N> --squash --match-head-commit <that commit>`, so a push since the check stops the merge. If the owner has already merged it, go on to the next step. Confirm that `gh pr view <N> --json state,mergeCommit` shows `MERGED`.
 3. Update the permanent checkout, the first entry in `git worktree list`. If it's on `main` and `git -C <path> status --porcelain` prints nothing, run `git -C <path> pull --ff-only`. Otherwise leave it and tell the owner, unless the project's AGENTS.md says what to do. Then do anything else AGENTS.md lists for after a merge.
-4. Mark the workspace done: read its `id` from `orca worktree current --json`, then run `orca worktree set --worktree <id> --workspace-status completed`.
+4. Mark the workspace done: take its id from the `result.worktree.id` field of `orca worktree current --json` (the top-level `id` identifies the response, not the workspace), then run `orca worktree set --worktree <id> --workspace-status completed`.
 5. Report to the owner: the merge commit, and any checks still needed on other hosts.
 6. Leave the workspace in place. Orca's "Delete merged workspaces" cleanup rule removes it, with its merged branch, once it goes quiet. Removing it yourself would end this session partway through.
