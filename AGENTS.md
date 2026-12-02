@@ -17,3 +17,7 @@ Each role lists its model and reasoning effort. Whoever starts a session passes 
 - **Owner / Coordinator**: the human. Sets scope, picks the next task, approves new documents and decides merges. Agents do not self-assign work. Shapes each task into a GitHub issue with a Claude session (`claude-opus-5-5`, high effort) running `coordinator`.
 - **Implementer**: Claude Code (`claude-opus-5-5`, xhigh effort) running `implementer`. Works one issue on a short-lived branch from `main`. One writer per task.
 - **Reviewer**: Codex (`gpt-6.2-astra`, xhigh effort) running `reviewer` in a fresh session with the base and candidate revisions. Reviews the exact diff against the issue and runs the checks this file requires on the candidate. It does not help design the change it reviews.
+
+## Sessions
+
+One session, one goal. Before starting, tell the owner if a request starts a new goal: a different issue, a move from discussion to building, or new work after a merge or hand-off. Say so too if the session has run long enough that early details may have been summarized away. Offer to run the `handoff` skill first. The owner decides; don't refuse the work.
