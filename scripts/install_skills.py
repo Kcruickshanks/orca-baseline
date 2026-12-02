@@ -137,9 +137,10 @@ def linked_worktree(repo: Path = REPO) -> tuple[bool, Path | None]:
     A normal checkout has a .git folder. A linked worktree has a .git file
     naming its admin folder, <checkout>/.git/worktrees/<name>, and that folder's
     commondir file names the checkout's .git folder. A .git file whose folder
-    has no commondir is a submodule or a --separate-git-dir checkout, which is
-    permanent. An unreadable .git file counts as a worktree, so the installer
-    refuses rather than risk links that break.
+    exists but has no commondir is a submodule or a --separate-git-dir
+    checkout, which is permanent. Any other .git file that can't be read or
+    followed counts as a worktree, so the installer refuses rather than risk
+    links that break.
     """
     dot_git = repo / ".git"
     if not dot_git.is_file():
@@ -153,8 +154,10 @@ def linked_worktree(repo: Path = REPO) -> tuple[bool, Path | None]:
     gitdir = repo / text.removeprefix("gitdir:").strip()  # An absolute path replaces `repo`.
     try:
         common = gitdir / (gitdir / "commondir").read_text(encoding="utf-8").strip()
-    except OSError:
+    except FileNotFoundError:
         return not gitdir.is_dir(), None
+    except OSError:  # commondir exists but can't be read, for example while another process holds it.
+        return True, None
     common = common.resolve()
     checkout = common.parent if common.name == ".git" and common.parent.is_dir() else None
     return True, checkout
