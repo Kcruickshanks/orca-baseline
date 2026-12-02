@@ -34,6 +34,8 @@ Running it again changes only what's missing and removes links left by skills yo
 
 The links point at this checkout, so `git pull` updates the skills in place. Run the installer again after pulling a new or renamed skill, or after installing another agent tool. To move this checkout, run `--uninstall`, move it, then install again.
 
+Keep this checkout on `main` and run the installer only from here. Links into a git worktree, such as an Orca workspace, break once the worktree is removed, so run from one, the installer refuses to change links and exits with an error that names this checkout. `--dry-run` and `--check` still run there, with a warning that they compare against the worktree. `--uninstall` also still runs there, removing only links into that worktree, which cleans up links an older installer made from one.
+
 ## Start a new project
 
 ```sh

@@ -16,7 +16,7 @@ The writer is too close to the work to see everything. An independent reviewer c
 ## 1. Load the contract
 
 - Read AGENTS.md and the README it points to for the verification commands, supported hosts and data rules. Check the Roles section: confirm that you are the reviewer for this project. If the project has no Roles section, ask whoever requested the review. Skim the decision log so you can tell a deliberate choice from a regression.
-- Read the review request, including its review history on a re-review. With a pull request, run `gh pr view <N>` and `gh issue view <issue>`; the acceptance criteria are the bar. With no issue, use the acceptance criteria the owner or coordinator supplied.
+- Read the review request, including its review history on a re-review. With a pull request, run `gh pr view <N> --json title,body,comments,reviews` and `gh issue view <issue> --json title,body,comments`. The plain views leave out the comments and reviews, which is where scope changes, review requests and earlier verdicts are recorded. The acceptance criteria are the bar. With no issue, use the acceptance criteria the owner or coordinator supplied.
 - Note the base and the candidate. With a pull request, the base is where `main` was and the candidate is its head. Without one, use what the request names: a base revision compared with a working tree, or an empty base for a new repo.
 
 ## 2. Read the whole diff

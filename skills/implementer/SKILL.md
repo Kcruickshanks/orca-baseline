@@ -15,7 +15,7 @@ One writer per branch keeps history clean and review manageable. The issue is yo
 
 ## 1. Load the contract
 
-- Run `gh issue view <N>`. The acceptance criteria define done. If there is no issue, use the owner's written task and confirm the criteria with them first. Ask about anything ambiguous before coding.
+- Run `gh issue view <N> --json title,body,comments`. The plain view leaves out the comments, which is where scope changes and corrections are recorded. The acceptance criteria define done. If there is no issue, use the owner's written task and confirm the criteria with them first. Ask about anything ambiguous before coding.
 - Read AGENTS.md and the README it points to for setup, verification commands, supported hosts, data rules and design context. Check the Roles section: confirm that you are the implementer for this project, and note who reviews. If the project has no Roles section, ask the owner.
 - Read the decision log, `git log -p` on the paths you will touch, and the code with its tests. Don't silently contradict an earlier decision.
 
