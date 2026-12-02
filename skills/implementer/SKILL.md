@@ -157,10 +157,10 @@ Merge only when the owner tells you to. Then, in order:
 
    Start it only if it's the issue this pull request's "Merging starts" line named and the owner didn't hold it. Otherwise, or if the query returns nothing, start nothing, because the owner hasn't seen any other issue named for this merge. That covers a queue that changed since the report, an issue the owner held, and a step resumed after this merge already claimed its issue.
 
-   Claim the issue by removing its label: Orca workspaces are per machine, so the label is the only shared record of what's started. Go on only if that succeeds. If it fails, start nothing and report the error.
+   Claim the issue by removing its label: Orca workspaces are per machine, so the label is the only shared record of what's started. Go on only if that succeeds. It fails if the label is already gone, because the owner removed it or another merge claimed the issue first; then start nothing and report it. (`gh issue edit --remove-label` reports success even when the label is already gone, so it can't serve as the claim.)
 
    ```sh
-   gh issue edit <N> --remove-label agent-ready
+   gh api -X DELETE "repos/{owner}/{repo}/issues/<N>/labels/agent-ready"
    ```
 
    Then start its implementer in a fresh workspace:
