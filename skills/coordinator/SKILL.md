@@ -21,7 +21,7 @@ Then rebuild what already exists before proposing anything:
 
 - the design docs and decision log
 - `git log --oneline -20`, then `git log -p` on the paths the task will touch
-- `gh issue list --state all` and `gh pr list --state merged` for related work and the reasons behind it
+- `gh issue list --state all` and `gh pr list --state merged` for related work, then the related ones in full with `gh issue view <N> --json title,body,comments` and `gh pr view <N> --json title,body,comments,reviews` for the reasons behind it. The plain views leave out the comments and reviews, which is where scope changes and verdicts are recorded.
 - the code the task touches and its tests, which encode the current behavior contracts
 
 If the idea contradicts an earlier decision, raise it with the owner before drafting anything.
