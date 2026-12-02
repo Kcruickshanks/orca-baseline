@@ -24,6 +24,7 @@ import sys
 import time
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # Importing the installer must not write __pycache__ into the checkout, even in a dry run.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import install_skills  # noqa: E402  (the installer beside this script)
 
@@ -40,6 +41,11 @@ GH = shutil.which("gh")
 ORCA = "orca-ide" if sys.platform.startswith("linux") else "orca"
 ORCA_TIMEOUT_SECONDS = 60
 BASE_REF = "origin/main"
+WINDOWS = sys.platform == "win32"
+# Printed commands use the host's usual shell: PowerShell on Windows, a POSIX shell elsewhere.
+RUN_IN = " in PowerShell" if WINDOWS else ""
+POWERSHELL_QUOTES = "'\u2018\u2019\u201a\u201b"  # PowerShell treats each of these as a single quote.
+POWERSHELL_PLAIN = re.compile(r"^[A-Za-z0-9_./:\\=+-]+$")
 
 
 def gh(*args: str, capture: bool = False) -> str:
@@ -51,8 +57,25 @@ def gh(*args: str, capture: bool = False) -> str:
     return result.stdout.strip() if capture else ""
 
 
+def command_line(args: list[str]) -> str:
+    """A command to paste into the host's shell, with each argument kept whole.
+
+    On Windows that is PowerShell: arguments that need it go in single quotes, which keep
+    everything literal, and each quote inside is doubled. Elsewhere, POSIX shell quoting.
+    """
+    if not WINDOWS:
+        return shlex.join(args)
+
+    def quote(arg: str) -> str:
+        if POWERSHELL_PLAIN.match(arg):
+            return arg
+        return "'" + "".join(c * 2 if c in POWERSHELL_QUOTES else c for c in arg) + "'"
+
+    return " ".join(quote(arg) for arg in args)
+
+
 def show(prefix: str, args: list[str], cli: str = "gh") -> None:
-    print(f"{prefix}: {shlex.join([cli, *args])}")
+    print(f"{prefix}: {command_line([cli, *args])}")
 
 
 def check_destination(destination: Path) -> list[Path]:
@@ -79,19 +102,74 @@ def check_destination(destination: Path) -> list[Path]:
     return list(reversed(missing))
 
 
+def git_common_dir(checkout: Path) -> Path | None:
+    """The git folder a checkout shares with its worktrees, or None if its .git can't be read or followed."""
+    dot_git = checkout / ".git"
+    if dot_git.is_dir():
+        return dot_git.resolve()
+    try:
+        text = dot_git.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    gitdir = checkout / text.removeprefix("gitdir:").strip()  # An absolute path replaces `checkout`.
+    try:
+        return (gitdir / (gitdir / "commondir").read_text(encoding="utf-8").strip()).resolve()
+    except FileNotFoundError:  # No commondir: a --separate-git-dir checkout, whose git folder is the shared one.
+        return gitdir.resolve() if gitdir.is_dir() else None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def permanent_skills() -> Path | None:
+    """The skills folder the links should point at: the permanent checkout's. None if it can't be found.
+
+    From the permanent checkout, that is its own. From a linked worktree, it is the checkout that
+    commondir names. A worktree of a --separate-git-dir clone has a commondir that names the shared
+    git folder rather than a checkout, so there it is where the existing links point, provided
+    that is a permanent checkout of this same repository. Links into a worktree never qualify.
+    """
+    worktree, checkout = install_skills.linked_worktree()
+    if not worktree:
+        return install_skills.SKILLS
+    if checkout is not None:
+        return checkout / "skills"
+    common = git_common_dir(install_skills.REPO)
+    shared = install_skills.agent_folders()["shared"]
+    if common is None or not shared.is_dir():
+        return None
+    for link in sorted(shared.iterdir()):
+        if not install_skills.is_link(link):
+            continue
+        try:
+            target = link.resolve(strict=True)
+        except OSError:
+            continue
+        candidate = target.parent.parent
+        if (
+            target.parent.name == "skills"
+            and install_skills.linked_worktree(candidate) == (False, None)
+            and git_common_dir(candidate) == common
+        ):
+            return target.parent
+    return None
+
+
 def missing_skill_links() -> list[str]:
     """Each skill link install_skills.py would add or fix here, as '<agent>: <link>'. Empty when all are in place.
 
-    From a git worktree, it compares against the permanent checkout, the clone the links point at.
+    Compares against the permanent checkout's skills (see permanent_skills). If those can't be
+    found, every link counts as missing, so the installer runs and, from a worktree, refuses.
     """
-    worktree, checkout = install_skills.linked_worktree()
-    root = checkout / "skills" if worktree and checkout and (checkout / "skills").is_dir() else install_skills.SKILLS
-    skills = sorted(p for p in root.iterdir() if (p / "SKILL.md").is_file())
+    root = permanent_skills()
+    found = root is not None and root.is_dir()
+    skills = sorted(p for p in root.iterdir() if (p / "SKILL.md").is_file()) if found else install_skills.skill_dirs()
     return [
         f"{agent}: {folder / skill.name}"
         for agent, folder in install_skills.agent_folders().items()
         for skill in skills
-        if not install_skills.resolves_to(folder / skill.name, skill)
+        if not (found and install_skills.resolves_to(folder / skill.name, skill))
     ]
 
 
@@ -219,9 +297,9 @@ def register_in_orca(destination: Path) -> bool:
     if not problem:
         return True
     print(f"\nwarning: {problem}.")
-    print("The project is ready, but Orca doesn't have it with its base branch yet. Once Orca is available, run:")
+    print(f"The project is ready, but Orca doesn't have it with its base branch yet. Once Orca is available, run{RUN_IN}:")
     for args in commands:
-        print(f"  {shlex.join([ORCA, *args])}")
+        print(f"  {command_line([ORCA, *args])}")
     return False
 
 
@@ -275,7 +353,7 @@ def main() -> int:
         print(f"would create {len(folders)} folder(s), ending with {destination}")
         show("would run", create)
         show("would run", edit)
-        print(f"would wait for GitHub to copy {template}, then run: {shlex.join(['gh', *clone])}")
+        print(f"would wait for GitHub to copy {template}, then run: {command_line(['gh', *clone])}")
         for orca_args in orca_commands(destination):
             show("would run", orca_args, ORCA)
         if shutil.which(ORCA) is None:
@@ -302,10 +380,10 @@ def main() -> int:
         finish = ""
         if remote_created:
             finish = (
-                f"\n{repo} exists on GitHub. To finish by hand, run:\n"
-                f"  {shlex.join(['gh', *edit])}\n  {shlex.join(['gh', *clone])}"
+                f"\n{repo} exists on GitHub. To finish by hand, run{RUN_IN}:\n"
+                f"  {command_line(['gh', *edit])}\n  {command_line(['gh', *clone])}"
             )
-            finish += "".join(f"\n  {shlex.join([ORCA, *orca_args])}" for orca_args in orca_commands(destination))
+            finish += "".join(f"\n  {command_line([ORCA, *orca_args])}" for orca_args in orca_commands(destination))
         sys.exit(f"{error}{finish}")
 
     registered = register_in_orca(destination)
