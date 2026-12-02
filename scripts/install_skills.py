@@ -147,7 +147,7 @@ def linked_worktree(repo: Path = REPO) -> tuple[bool, Path | None]:
         return False, None
     try:
         text = dot_git.read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeDecodeError):  # Git writes UTF-8, so a file that isn't is corrupt.
         return True, None
     if not text.startswith("gitdir:"):
         return True, None
@@ -156,7 +156,7 @@ def linked_worktree(repo: Path = REPO) -> tuple[bool, Path | None]:
         common = gitdir / (gitdir / "commondir").read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         return not gitdir.is_dir(), None
-    except OSError:  # commondir exists but can't be read, for example while another process holds it.
+    except (OSError, UnicodeDecodeError):  # commondir exists but can't be read, for example while another process holds it.
         return True, None
     common = common.resolve()
     checkout = common.parent if common.name == ".git" and common.parent.is_dir() else None

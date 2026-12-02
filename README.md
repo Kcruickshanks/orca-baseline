@@ -42,17 +42,27 @@ The workflow also relies on these Orca settings. Orca keeps settings per machine
 - **Keep computer awake while agents run**: on.
 - **Notifications**: on for "agent needs input" and "task complete".
 - **Built-in browser**: sign in to GitHub in Orca's browser, so it can show a private repo's pull requests. The implementer opens an approved change's diffs there for you.
-- **Base branch**: each repo's is `origin/main`, so new workspaces start from `main` on GitHub. Run `orca repo set-base-ref --repo name:<repo> --ref origin/main` once per repo on each machine, for this repo, `project-template` and each project.
+- **Base branch**: each repo's is `origin/main`, so new workspaces start from `main` on GitHub. Run `orca repo set-base-ref --repo name:<repo> --ref origin/main` once per repo on each machine, for this repo, `project-template` and each project. `new_project.py` sets it for a new project on the machine that creates it, so a new project needs this step only on your other machines.
 
 After each Orca update, run `orca skills update --all`, so Orca's own `orchestration` and `orca-cli` guides match its CLI.
 
 ## Start a new project
 
+From this repo's root:
+
 ```sh
 uv run scripts/new_project.py my-project --parent ~/Code
 ```
 
-This creates the private repo `<your account>/my-project` from `project-template`, gives it the standard settings (squash merges only, branches deleted after merge), and clones it into `~/Code/my-project`. It checks the template and creates the local folder before changing anything on GitHub, so a bad name or path stops it early. If a later step fails, it removes the empty folder and prints the commands to finish by hand. Add `--dry-run` to check everything and see the plan without creating anything. `--description`, `--public` and `--template` are also available.
+Create projects with this command, not GitHub's "Use this template" button on `project-template`. The button only copies files: it can't apply the settings, register the project in Orca or check the skills. You can also ask an agent to create a new project called my-project, and it runs this command.
+
+The command:
+
+1. Checks the template and the destination, and confirms the role skills are installed on this machine. If they aren't, it installs them with `install_skills.py`, skipping that script's slow Codex check. If the installer refuses (it won't change links from a git worktree) or reports a conflict, the run stops with the installer's message before creating anything.
+2. Creates the local folder, then the private repo `<your account>/my-project` from `project-template` with the standard settings (squash merges only, branches deleted after merge), and clones it into `~/Code/my-project`.
+3. Registers the clone in Orca with `origin/main` as its base branch, using `orca repo add` and `orca repo set-base-ref`. If Orca isn't available or either command fails, the project is still created: the run warns and prints both commands to run later.
+
+A bad name or path stops it before anything changes on GitHub. If a later GitHub step fails, it removes the empty folder and prints the commands to finish by hand. Add `--dry-run` to run the read-only checks and see the plan, including any skill links it would add and the Orca commands, without creating, installing or registering anything. `--description`, `--public` and `--template` are also available.
 
 Then fill in `# Project specifics` and each role's model in its `AGENTS.md`, and the sections of its README, on a branch with a pull request. To change what new projects start with, edit `project-template` itself.
 
