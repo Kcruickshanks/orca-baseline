@@ -35,6 +35,7 @@ Agree on each part, in the owner's words first:
 - **Acceptance criteria**: observable, checkable statements. "An empty search shows a clear message instead of an error" beats "search works."
 - **Verification**: the project's verification commands, plus any new test the criteria imply.
 - **Hosts**: if setup, dependencies, paths or subprocesses change, the issue requires updating the instructions for every host the project supports, in the same change.
+- **Supported setup**: if the task must handle more than AGENTS.md and the README document, or may handle less, the issue says so. Otherwise those documents define the supported setup, which reviews judge each finding against.
 
 Only the owner approves scope. Confirm the criteria with them before drafting.
 
