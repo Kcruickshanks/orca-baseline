@@ -36,6 +36,16 @@ The links point at this checkout, so `git pull` updates the skills in place. Run
 
 Keep this checkout on `main` and run the installer only from here. Links into a git worktree, such as an Orca workspace, break once the worktree is removed, so run from one, the installer refuses to change links and exits with an error that names this checkout. `--dry-run` and `--check` still run there, with a warning that they compare against the worktree. `--uninstall` also still runs there, removing only links into that worktree, which cleans up links an older installer made from one.
 
+The workflow also relies on these Orca settings. Orca keeps settings per machine, so set them on each one:
+
+- **Workspace cleanup**: turn on Delete merged workspaces, Delete finished automation workspaces and Delete released orchestration worker workspaces. Turn on Delete unchanged workspaces, after 1 day.
+- **Keep computer awake while agents run**: on.
+- **Notifications**: on for "agent needs input" and "task complete".
+- **Built-in browser**: sign in to GitHub in Orca's browser, so it can show a private repo's pull requests. The implementer opens an approved change's diffs there for you.
+- **Base branch**: each repo's is `origin/main`, so new workspaces start from `main` on GitHub. Run `orca repo set-base-ref --repo name:<repo> --ref origin/main` once per repo on each machine, for this repo, `project-template` and each project.
+
+After each Orca update, run `orca skills update --all`, so Orca's own `orchestration` and `orca-cli` guides match its CLI.
+
 ## Start a new project
 
 ```sh
@@ -50,9 +60,10 @@ Then fill in `# Project specifics` and each role's model in its `AGENTS.md`, and
 
 - Each project's `AGENTS.md` holds its specifics: setup and verification commands, data rules, design docs and the decision log. Codex reads it directly. Claude Code reads it through `CLAUDE.md`, which contains `@AGENTS.md`.
 - The role skills hold the workflow: scoping a task into an issue, implementing it on a branch, and reviewing it independently. They read the project's `AGENTS.md` for specifics, so one copy serves every project.
-- The implementer starts the review itself and works through up to three passes. The owner then reviews a change that has passed review, along with any judgment calls to confirm, and decides the merge. When the owner says merge, the implementer merges, updates the permanent checkout (the project's original clone) and marks its workspace done, and Orca's "Delete merged workspaces" cleanup rule then removes the workspace. Disagreements, challenges to the criteria, and changes still open after three passes come to the owner sooner.
+- Each role's session starts in Orca, on the model and effort the Roles section lists. Once the owner approves an issue and says to start it, the coordinator starts the implementer in a fresh workspace, and `handoff` starts later sessions the same way once the owner agrees. The implementer shows each stage on Orca's board (in progress, in review, completed) and marks the workspace unread when it needs the owner.
+- The implementer starts the review itself, without waiting for the owner, as an Orca worker in a workspace of its own, and works through up to three passes. The owner then reviews a change that has passed review, along with any judgment calls to confirm, and decides the merge. When the owner says merge, the implementer merges, updates the permanent checkout (the project's original clone) and marks its workspace done, and Orca's "Delete merged workspaces" cleanup rule then removes the workspace. Disagreements, challenges to the criteria, and changes still open after three passes come to the owner sooner.
 - GitHub issues and pull requests carry each task between sessions, so every session can start fresh.
-- Each session has one goal. The Sessions rule in each project's `AGENTS.md`, which comes with `project-template`, has agents tell the owner when a request starts a new goal and offer to run `handoff` first. The owner decides. `handoff` saves the session's state where the next session will look and writes the prompt that starts it.
+- Each session has one goal. The Sessions rule in each project's `AGENTS.md`, which comes with `project-template`, has agents tell the owner when a request starts a new goal and offer to run `handoff` first. The owner decides. `handoff` saves the session's state where the next session will look, writes the prompt that starts it, and starts it once the owner agrees.
 
 ## Change a skill
 
