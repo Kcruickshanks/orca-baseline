@@ -13,6 +13,10 @@ into this checkout, so `git pull` updates the skills in place.
 Windows gets directory junctions, created through the Windows API rather than
 the Command Prompt, so paths are taken literally and neither admin rights nor
 Developer Mode is needed. macOS and Linux get symlinks.
+
+Run it only from the permanent checkout, the clone that stays on main. Links
+made from a git worktree would break, for every agent on the machine, once the
+worktree is removed, so from a worktree it refuses to change links.
 """
 
 from __future__ import annotations
@@ -123,7 +127,50 @@ def remove_link(link: Path) -> None:
         link.unlink()
 
 
+class WorktreeError(RuntimeError):
+    """Raised when asked to change links from a linked git worktree."""
+
+
+def linked_worktree(repo: Path = REPO) -> tuple[bool, Path | None]:
+    """Whether `repo` is a linked git worktree, and the permanent checkout's path if it can be found.
+
+    A normal checkout has a .git folder. A linked worktree has a .git file
+    naming its admin folder, <checkout>/.git/worktrees/<name>, and that folder's
+    commondir file names the checkout's .git folder. A .git file whose folder
+    has no commondir is a submodule or a --separate-git-dir checkout, which is
+    permanent. An unreadable .git file counts as a worktree, so the installer
+    refuses rather than risk links that break.
+    """
+    dot_git = repo / ".git"
+    if not dot_git.is_file():
+        return False, None
+    try:
+        text = dot_git.read_text(encoding="utf-8").strip()
+    except OSError:
+        return True, None
+    if not text.startswith("gitdir:"):
+        return True, None
+    gitdir = repo / text.removeprefix("gitdir:").strip()  # An absolute path replaces `repo`.
+    try:
+        common = gitdir / (gitdir / "commondir").read_text(encoding="utf-8").strip()
+    except OSError:
+        return not gitdir.is_dir(), None
+    common = common.resolve()
+    checkout = common.parent if common.name == ".git" and common.parent.is_dir() else None
+    return True, checkout
+
+
 def install(dry_run: bool, force: bool) -> int:
+    """Link every skill into each agent folder. Refuses to change links from a linked git worktree."""
+    worktree, checkout = linked_worktree()
+    if worktree:
+        if not dry_run:
+            where = f": {checkout}" if checkout else ", the clone that stays on main."
+            raise WorktreeError(
+                f"{REPO} is a git worktree. Links into it would break, for every agent on this machine, "
+                f"once it is removed, so no links were changed. Run the installer from the permanent checkout{where}"
+            )
+        print(worktree_warning(checkout))
     problems = 0
     skills = skill_dirs()
     names = {skill.name for skill in skills}
@@ -158,6 +205,11 @@ def install(dry_run: bool, force: bool) -> int:
     return problems
 
 
+def worktree_warning(checkout: Path | None) -> str:
+    where = f" ({checkout})" if checkout else ""
+    return f"warning   this is a git worktree: comparing against {SKILLS}, not the permanent checkout the links point at{where}"
+
+
 def prune_stale(agent: str, folder: Path, names: set[str], dry_run: bool) -> None:
     """Remove links into this checkout whose skill was renamed or deleted."""
     if not folder.is_dir():
@@ -183,6 +235,9 @@ def uninstall(dry_run: bool) -> int:
 
 def check() -> int:
     """Report what each tool can see. Fail when an installed tool can't see the skills."""
+    worktree, checkout = linked_worktree()
+    if worktree:
+        print(worktree_warning(checkout))
     skills = skill_dirs()
     failed: list[str] = []
     skipped: list[str] = []
@@ -297,7 +352,11 @@ def main() -> int:
         return check()
     if args.uninstall:
         return uninstall(args.dry_run)
-    problems = install(args.dry_run, args.force)
+    try:
+        problems = install(args.dry_run, args.force)
+    except WorktreeError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     if args.dry_run:
         return 1 if problems else 0
     print()
