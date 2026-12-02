@@ -2,7 +2,7 @@
 
 This repo is the owner's shared agent setup: the role skills and `handoff` in `skills/`, and two scripts. The starter files for new projects live in the separate `project-template` repo, which `scripts/new_project.py` creates repos from. A change here reaches every project on every machine, so keep changes deliberate.
 
-- Keep skills project- and tool-neutral. Project commands, data rules and design context belong in each project's `AGENTS.md`, which the skills read. Which tool plays which role belongs in that file's Roles section.
+- Keep skills project-neutral. This setup is for Orca, so skills may assume Orca and use its CLI. They never name an agent tool or model, because which tool plays each role, on which model, belongs in each project's Roles section. Project commands, data rules and design context belong in each project's `AGENTS.md`, which the skills read.
 - Start each skill description with what the skill does and when to use it, because Codex shows only about the first 100 characters. Never put ` #` in a description, because YAML reads it as a comment.
 - Windows and macOS are both supported hosts. Scripts use only Python's standard library and `pathlib`, run with `uv run`, and must work on both. On Windows, links are directory junctions; never require admin rights or Developer Mode.
 - Run `scripts/install_skills.py`, in any mode, only from the permanent checkout: the clone the skill links point at, which stays on `main`. Never run it from a git worktree, such as an Orca workspace. There it refuses to change links, and `--dry-run` and `--check` compare against the worktree instead.

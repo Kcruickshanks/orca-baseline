@@ -21,13 +21,14 @@ One writer per branch keeps history clean and review manageable. The issue is yo
 
 ## 2. Branch from main
 
+You work in your own Orca workspace. `main` stays checked out in the permanent checkout, the project's original clone, so `git switch main` fails here. If the workspace isn't already on a branch made for this task, branch from the latest `main` on GitHub:
+
 ```sh
-git switch main
-git pull --ff-only
-git switch -c <type>/<short-topic>    # for example feat/export-csv
+git fetch origin
+git switch -c <type>/<short-topic> origin/main    # for example feat/export-csv
 ```
 
-If another worker is on a separate task at the same time, use a separate worktree. Never share a branch.
+Each task has its own workspace and branch. Never share a branch.
 
 ## 3. Build it, test first where behavior changes
 
@@ -70,7 +71,7 @@ Hand the request to the owner instead only for a major reason:
 - Review history: <"first review", or "re-review N of M" with the previous verdict or a link to it, and each earlier blocking finding with your response>
 ```
 
-Don't merge your own work. The owner reviews the change once it has passed review, and decides the merge.
+Don't merge until the owner says so. The owner reviews the change once it has passed review and decides the merge; step 8 covers what to do when told to merge.
 
 ## 7. Respond to the review
 
@@ -81,3 +82,14 @@ Don't argue a point back and forth with the reviewer. If you disagree with a blo
 When the reviewer approves, report to the owner: the pull request, the verdict, any checks still needed on other hosts, and each judgment call you made that the owner should confirm, such as how you read an ambiguous criterion. If the change still isn't approved after the second re-review (three review passes in all), stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. The issue may set a different limit.
 
 Keep progress notes in the issue or pull request rather than new documents. Ask the owner before adding Markdown files.
+
+## 8. After the owner says merge
+
+Merge only when the owner tells you to. Then, in order:
+
+1. Read the latest verdict and the current head with `gh pr view <N> --json reviews,comments,headRefOid`. The reviewed commit is the Candidate in the review request that verdict answers, which the verdict should also name. Don't go by the review's `commit.oid`: GitHub records the head at the moment the review is posted, which may be a later push. If the verdict isn't APPROVE, or the reviewed commit is missing, unclear or not `headRefOid`, say so and wait for the owner to confirm the exact head commit. The reviewed commit, or the one the owner confirms, is the one you merge.
+2. Merge with `gh pr merge <N> --squash --match-head-commit <that commit>`, so a push after the check stops the merge. If the owner has already merged it, go on to the next step. Confirm that `gh pr view <N> --json state,mergeCommit` shows `MERGED`.
+3. Update the permanent checkout, the first entry in `git worktree list`. If it's on `main` and `git -C <path> status --porcelain` prints nothing, run `git -C <path> pull --ff-only`. Otherwise leave it and tell the owner, unless the project's AGENTS.md says what to do. Then do anything else AGENTS.md lists for after a merge.
+4. Mark the workspace done: take its id from the `result.worktree.id` field of `orca worktree current --json` (the top-level `id` identifies the response, not the workspace), then run `orca worktree set --worktree <id> --workspace-status completed`.
+5. Report to the owner: the merge commit, and any checks still needed on other hosts.
+6. Leave the workspace in place. Orca's "Delete merged workspaces" cleanup rule removes it, with its merged branch, once it goes quiet. Removing it yourself would end this session partway through.
