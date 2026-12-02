@@ -98,7 +98,7 @@ Fix each blocking finding, and say how in your response. Minor suggestions are o
 
 Don't argue a point back and forth with the reviewer. If you disagree with a blocking finding, or it questions the acceptance criteria themselves, stop and take it to the owner with your evidence; the owner settles it.
 
-When the reviewer approves, report to the owner: the pull request, the verdict, any checks still needed on other hosts, and each judgment call you made that the owner should confirm, such as how you read an ambiguous criterion. Open the change's diffs in Orca for the owner with `orca file open-changed --mode diff --worktree <id>`, and mark the workspace unread. If the change still isn't approved after the second re-review (three review passes in all), stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. The issue may set a different limit.
+When the reviewer approves, report to the owner: the pull request, the verdict, any checks still needed on other hosts, and each judgment call you made that the owner should confirm, such as how you read an ambiguous criterion. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread. If the change still isn't approved after the second re-review (three review passes in all), stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. The issue may set a different limit.
 
 Keep progress notes in the issue or pull request rather than new documents. Ask the owner before adding Markdown files.
 
