@@ -5,7 +5,7 @@ description: Use when a session ends or changes goal, to save its state and writ
 
 # Handoff
 
-You close out a session so the next one can start cold. Everything it needs goes where it will look: the issue, the pull request, the project's AGENTS.md, and agent memory where the tool has it. Then you write the prompt that starts it. Run this when the owner asks for it, or accepts your offer of it at the end of a session or before a new goal. Making the offer isn't enough, and neither is a request to move to another task; wait for the owner's answer.
+You close out a session so the next one can start cold. Everything it needs goes where it will look: the issue, the pull request, the project's AGENTS.md, and agent memory where the tool has it. Then you write the prompt that starts it, and start it once the owner agrees. Run this when the owner asks for it, or accepts your offer of it at the end of a session or before a new goal. Making the offer isn't enough, and neither is a request to move to another task; wait for the owner's answer.
 
 ## Why it works this way
 
@@ -52,5 +52,27 @@ Add the prompt to the task-state comment as well, so it isn't only in the chat.
 ## 4. Confirm nothing lives only in the chat
 
 Go through the summary from step 1 item by item. Each one is now in a comment, a pull request, an issue or agent memory, or the owner has said it needn't be kept. Tell the owner where each item went, with links, and end with the starter prompt.
+
+## 5. Start the next session
+
+Ask the owner whether to start the next session now. Once they agree, start it in Orca with the agent id, model and effort from the starter prompt's `Start:` line; `orca agent installed` lists the ids. Pass the prompt's text below the `---` line as `--prompt`.
+
+- **New work**, such as another issue, gets a fresh workspace from the latest `main`. Leave out `--issue` and `--branch` if there is no issue yet, such as for a coordinator who will write one.
+
+  ```sh
+  git fetch origin
+  orca worktree create --repo name:<repo> --name <short-name> --branch <type>/<short-topic> \
+    --base-branch origin/main --issue <N> --no-parent \
+    --agent <agent id> --model <model> --effort <effort> --prompt "<starter prompt>" --json
+  ```
+
+- **Continuing the same work** in an existing workspace, such as this one, starts the agent there. `orca worktree current --json` gives this workspace's id in `result.worktree.id`.
+
+  ```sh
+  orca agent launch --worktree <id> --agent <agent id> --model <model> --effort <effort> \
+    --prompt "<starter prompt>" --json
+  ```
+
+Tell the owner where the new session started. Without their go-ahead, give them the command instead of running it. The starter prompt stays in the task-state comment either way.
 
 The next goal starts in a fresh session unless the owner decides otherwise.

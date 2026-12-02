@@ -67,6 +67,16 @@ If the task settles an architectural choice, say so in the issue and add an acce
 
 ## Hand-off
 
-Give the owner the issue number and the next step: a fresh session for the implementer the Roles section names, on the model and effort it lists (any value the issue sets for the implementer takes precedence), starts from `main` on a short-lived branch and runs the `implementer` skill against that issue. Stay out of the implementation and the review, because their independence depends on it.
+Give the owner the issue number. When the owner says to start it, start the implementer in a fresh Orca workspace on a short-lived branch from the latest `main`:
 
-Don't write production code or open a branch for the change. If you find yourself editing source, stop.
+```sh
+git fetch origin
+orca worktree create --repo name:<repo> --name <short-name> --branch <type>/<short-topic> \
+  --base-branch origin/main --issue <N> --no-parent \
+  --agent <agent id> --model <model> --effort <effort> \
+  --prompt "Run the implementer skill for <issue link>" --json
+```
+
+The agent id, model and effort are the implementer's in the Roles section, and `orca agent installed` lists the ids. Any value the issue sets for the implementer takes precedence. `--no-parent` makes the new workspace top-level, rather than a child of yours that the cleanup rules may remove first. Tell the owner the workspace and branch the result names. Without the owner's go-ahead, give them the command instead of running it.
+
+Stay out of the implementation and the review, because their independence depends on it. Don't write production code or work on the change's branch; it belongs to the implementer. If you find yourself editing source, stop.

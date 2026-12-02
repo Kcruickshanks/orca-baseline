@@ -30,6 +30,14 @@ git switch -c <type>/<short-topic> origin/main    # for example feat/export-csv
 
 Each task has its own workspace and branch. Never share a branch.
 
+Then show the task's stage on Orca's board. Take the workspace's id from the `result.worktree.id` field of `orca worktree current --json` (the top-level `id` identifies the response, not the workspace), and run:
+
+```sh
+orca worktree set --worktree <id> --workspace-status in-progress
+```
+
+The later steps use the same id. Whenever you stop to wait on the owner, such as with a question, a disagreement or an approved change ready to merge, also run `orca worktree set --worktree <id> --unread`, so the board shows that the workspace needs them.
+
 ## 3. Build it, test first where behavior changes
 
 Write the test an acceptance criterion implies, watch it fail, then make it pass. The tests are where the project's contracts live. Follow the data rules in AGENTS.md, and keep the change inside the issue's scope.
@@ -49,9 +57,20 @@ gh pr create --base main --title "<title>" --body-file <body.md>
 
 The body says what changed and why, lists the verification you ran and on which host, and links the issue with `Closes #N` when there is one.
 
+Then move the workspace to review: `orca worktree set --worktree <id> --workspace-status in-review`.
+
 ## 6. Dispatch the review
 
-Fill in this request and post it on the pull request. Then start the reviewer that the Roles section names, running `reviewer` in a fresh agent session on the model and effort it lists, and give it only the request. It reads everything else itself, which keeps the review independent. If the issue sets a model or effort for the review, each value it sets takes precedence, and the Roles section supplies the other.
+Fill in this request and post it on the pull request. Then start the reviewer that the Roles section names as a supervised Orca worker in a workspace of its own, and give it only the request. It reads everything else itself, which keeps the review independent. Save the request to a file, below the line `Run the reviewer skill on this review request.`, and run:
+
+```sh
+orca orchestration worker-start --agent <reviewer agent id> --model <model> --effort <effort> \
+  --worktree new-child --name review-pr-<N> --spec-file <review-request.md>
+```
+
+The agent id, model and effort are the reviewer's in the Roles section, and `orca agent installed` lists the ids. If the issue sets a model or effort for the review, each value it sets takes precedence, and the Roles section supplies the other. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca releases the finished worker, and the "Delete released orchestration worker workspaces" rule removes its workspace.
+
+If the reviewer can't start, or stops on a usage limit, tell the owner and wait. Don't substitute another agent or model.
 
 Hand the request to the owner instead only for a major reason:
 
@@ -75,11 +94,11 @@ Don't merge until the owner says so. The owner reviews the change once it has pa
 
 ## 7. Respond to the review
 
-Fix each blocking finding, and say how in your response. Minor suggestions are optional. Push the fixes, then dispatch a re-review in a fresh reviewer session with the same template, and fill in Review history so the new reviewer has the earlier findings and the pass count.
+Fix each blocking finding, and say how in your response. Minor suggestions are optional. Push the fixes, then dispatch a re-review with the same template and command, in a new worker with a new name such as `review-pr-<N>-pass2`, and fill in Review history so the new reviewer has the earlier findings and the pass count. Don't send the re-review to the earlier worker, which would reuse its session.
 
 Don't argue a point back and forth with the reviewer. If you disagree with a blocking finding, or it questions the acceptance criteria themselves, stop and take it to the owner with your evidence; the owner settles it.
 
-When the reviewer approves, report to the owner: the pull request, the verdict, any checks still needed on other hosts, and each judgment call you made that the owner should confirm, such as how you read an ambiguous criterion. If the change still isn't approved after the second re-review (three review passes in all), stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. The issue may set a different limit.
+When the reviewer approves, report to the owner: the pull request, the verdict, any checks still needed on other hosts, and each judgment call you made that the owner should confirm, such as how you read an ambiguous criterion. Open the change's diffs in Orca for the owner with `orca file open-changed --mode diff --worktree <id>`, and mark the workspace unread. If the change still isn't approved after the second re-review (three review passes in all), stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. The issue may set a different limit.
 
 Keep progress notes in the issue or pull request rather than new documents. Ask the owner before adding Markdown files.
 
@@ -90,6 +109,6 @@ Merge only when the owner tells you to. Then, in order:
 1. Read the latest verdict and the current head with `gh pr view <N> --json reviews,comments,headRefOid`. The reviewed commit is the Candidate in the review request that verdict answers, which the verdict should also name. Don't go by the review's `commit.oid`: GitHub records the head at the moment the review is posted, which may be a later push. If the verdict isn't APPROVE, or the reviewed commit is missing, unclear or not `headRefOid`, say so and wait for the owner to confirm the exact head commit. The reviewed commit, or the one the owner confirms, is the one you merge.
 2. Merge with `gh pr merge <N> --squash --match-head-commit <that commit>`, so a push after the check stops the merge. If the owner has already merged it, go on to the next step. Confirm that `gh pr view <N> --json state,mergeCommit` shows `MERGED`.
 3. Update the permanent checkout, the first entry in `git worktree list`. If it's on `main` and `git -C <path> status --porcelain` prints nothing, run `git -C <path> pull --ff-only`. Otherwise leave it and tell the owner, unless the project's AGENTS.md says what to do. Then do anything else AGENTS.md lists for after a merge.
-4. Mark the workspace done: take its id from the `result.worktree.id` field of `orca worktree current --json` (the top-level `id` identifies the response, not the workspace), then run `orca worktree set --worktree <id> --workspace-status completed`.
+4. Mark the workspace done: `orca worktree set --worktree <id> --workspace-status completed`, with the id from step 2.
 5. Report to the owner: the merge commit, and any checks still needed on other hosts.
 6. Leave the workspace in place. Orca's "Delete merged workspaces" cleanup rule removes it, with its merged branch, once it goes quiet. Removing it yourself would end this session partway through.

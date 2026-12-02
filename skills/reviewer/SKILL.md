@@ -31,7 +31,14 @@ Use `gh pr diff <N>` or `git diff <base>...<candidate>`. For an uncommitted work
 
 ## 3. Verify the candidate
 
-Check out a committed candidate in a clean worktree. Verify an uncommitted one in place, without modifying it. Run the verification the project requires for this kind of change; AGENTS.md may require some checks only for certain changes. Where the issue names a boundary or cutoff, confirm the behavior on each side of it. Record which host you used, which optional checks you skipped, and any required check you couldn't run.
+Check out a committed candidate in a clean worktree. If you were started in a workspace of your own, such as an Orca worker's, check it out there:
+
+```sh
+git fetch origin
+git switch --detach <candidate>
+```
+
+Verify an uncommitted candidate in place, without modifying it. Run the verification the project requires for this kind of change; AGENTS.md may require some checks only for certain changes. Where the issue names a boundary or cutoff, confirm the behavior on each side of it. Record which host you used, which optional checks you skipped, and any required check you couldn't run.
 
 ## 4. Report the verdict
 
