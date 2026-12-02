@@ -50,13 +50,13 @@ Then fill in `# Project specifics` and each role's model in its `AGENTS.md`, and
 
 - Each project's `AGENTS.md` holds its specifics: setup and verification commands, data rules, design docs and the decision log. Codex reads it directly. Claude Code reads it through `CLAUDE.md`, which contains `@AGENTS.md`.
 - The role skills hold the workflow: scoping a task into an issue, implementing it on a branch, and reviewing it independently. They read the project's `AGENTS.md` for specifics, so one copy serves every project.
-- The implementer starts the review itself and works through up to three passes. The owner then reviews a change that has passed review, along with any judgment calls to confirm, and decides the merge. Disagreements, challenges to the criteria, and changes still open after three passes come to the owner sooner.
+- The implementer starts the review itself and works through up to three passes. The owner then reviews a change that has passed review, along with any judgment calls to confirm, and decides the merge. When the owner says merge, the implementer merges, updates the permanent checkout (the project's original clone) and marks its workspace done, and Orca's "Delete merged workspaces" cleanup rule then removes the workspace. Disagreements, challenges to the criteria, and changes still open after three passes come to the owner sooner.
 - GitHub issues and pull requests carry each task between sessions, so every session can start fresh.
 - Each session has one goal. The Sessions rule in each project's `AGENTS.md`, which comes with `project-template`, has agents tell the owner when a request starts a new goal and offer to run `handoff` first. The owner decides. `handoff` saves the session's state where the next session will look and writes the prompt that starts it.
 
 ## Change a skill
 
-Edit `skills/<name>/SKILL.md`, commit, push, and pull on your other machines. Keep skills project- and tool-neutral: commands belong in each project's `AGENTS.md`, and which tool plays which role belongs in its Roles section.
+Edit `skills/<name>/SKILL.md`, commit, push, and pull on your other machines. Keep skills project-neutral. This setup is for Orca, so skills may assume Orca and use its CLI. They never name an agent tool or model, because which tool plays each role, on which model, belongs in each project's Roles section. Project commands belong in each project's `AGENTS.md`.
 
 Start each description with what the skill does and when to use it, because Codex shows only about the first 100 characters. Never put ` #` in a description: YAML reads it as the start of a comment and drops the rest.
 
