@@ -68,16 +68,17 @@ If the task settles an architectural choice, say so in the issue and add an acce
 
 ## Hand-off
 
-Give the owner the issue number. When the owner says to start it, start the implementer in a fresh Orca workspace on a short-lived branch from the latest `main`:
+Give the owner the issue number. When the owner says to start it, start the implementer in a fresh Orca workspace on a short-lived branch from the latest `main`, then name the workspace:
 
 ```sh
 git fetch origin
-orca worktree create --repo name:<repo> --name <short-name> --branch <type>/<short-topic> \
+orca worktree create --repo name:<repo> --name <N>-<topic> --branch <type>/<N>-<topic> \
   --base-branch origin/main --issue <N> --no-parent \
   --agent <agent id> --model <model> --effort <effort> \
   --prompt "Run the implementer skill for <issue link>" --json
+orca worktree set --worktree <id> --display-name "Implementer: #<N> <topic>"
 ```
 
-The agent id, model and effort are the implementer's in the Roles section, and `orca agent installed` lists the ids. Any value the issue sets for the implementer takes precedence. `--no-parent` makes the new workspace top-level, rather than a child of yours that the cleanup rules may remove first. Tell the owner the workspace and branch the result names. Without the owner's go-ahead, give them the command instead of running it.
+`<N>` is the issue number and `<topic>` a few words joined by hyphens, for example `12-export-csv`, `feat/12-export-csv` and `Implementer: #12 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`. The agent id, model and effort are the implementer's in the Roles section, and `orca agent installed` lists the ids. Any value the issue sets for the implementer takes precedence. `--no-parent` makes the new workspace top-level, rather than a child of yours that the cleanup rules may remove first. Tell the owner the workspace and branch the result names. Without the owner's go-ahead, give them the command instead of running it.
 
 Stay out of the implementation and the review, because their independence depends on it. Don't write production code or work on the change's branch; it belongs to the implementer. If you find yourself editing source, stop.

@@ -59,14 +59,17 @@ Ask the owner whether to start the next session now. Once they agree, start it i
 
 Save the prompt's text below the `---` line to a file with your file tool, as UTF-8, and pass the file's contents as `--prompt`. Never paste the prompt into the command: inside double quotes, the shell runs whatever is in backticks and expands `$`, so the role name in backticks would be lost or run as a command. The commands below read the file in a POSIX shell. In PowerShell, use `--prompt (Get-Content -Raw -Encoding UTF8 -LiteralPath <prompt-file>)` instead; without `-Encoding UTF8`, Windows PowerShell 5.1 misreads non-ASCII characters. It also drops double quotes inside a program's arguments, so leave them out of the prompt.
 
-- **New work**, such as another issue, gets a fresh workspace from the latest `main`. Leave out `--issue` and `--branch` if there is no issue yet, such as for a coordinator who will write one.
+- **New work**, such as another issue, gets a fresh workspace from the latest `main`, named for its role and issue. `<N>` is the issue number and `<topic>` a few words joined by hyphens, for example `12-export-csv`, `feat/12-export-csv` and `Implementer: #12 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`.
 
   ```sh
   git fetch origin
-  orca worktree create --repo name:<repo> --name <short-name> --branch <type>/<short-topic> \
+  orca worktree create --repo name:<repo> --name <N>-<topic> --branch <type>/<N>-<topic> \
     --base-branch origin/main --issue <N> --no-parent \
     --agent <agent id> --model <model> --effort <effort> --prompt "$(cat <prompt-file>)" --json
+  orca worktree set --worktree <id> --display-name "<Role>: #<N> <topic>"
   ```
+
+  If there is no issue yet, such as for a coordinator who will write one, leave out `--issue`, `--branch` and the number: `--name <topic>` and `Coordinator: <topic>`. A coordinator shaping an item of a tracking issue uses that issue's number, for example `--name 18-item-10` and `Coordinator: #18 item 10`.
 
 - **Continuing the same work** in an existing workspace, such as this one, starts the agent there. `orca worktree current --json` gives this workspace's id in `result.worktree.id`.
 

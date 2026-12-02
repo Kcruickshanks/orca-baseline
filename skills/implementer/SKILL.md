@@ -25,10 +25,10 @@ You work in your own Orca workspace. `main` stays checked out in the permanent c
 
 ```sh
 git fetch origin
-git switch -c <type>/<short-topic> origin/main    # for example feat/export-csv
+git switch -c <type>/<N>-<topic> origin/main    # for example feat/12-export-csv
 ```
 
-Each task has its own workspace and branch. Never share a branch.
+`<N>` is the issue number; leave it out if there is no issue. Each task has its own workspace and branch. Never share a branch.
 
 Then show the task's stage on Orca's board. Take the workspace's id from the `result.worktree.id` field of `orca worktree current --json` (the top-level `id` identifies the response, not the workspace), and run:
 
@@ -65,10 +65,11 @@ Fill in this request and post it on the pull request. Then start the reviewer th
 
 ```sh
 orca orchestration worker-start --agent <reviewer agent id> --model <model> --effort <effort> \
-  --worktree new-child --name review-pr-<N> --spec-file <review-request.md>
+  --worktree new-child --name review-pr-<N>-pass1 --display-name "Reviewer: PR #<N> pass 1" \
+  --spec-file <review-request.md>
 ```
 
-The agent id, model and effort are the reviewer's in the Roles section, and `orca agent installed` lists the ids. If the issue sets a model or effort for the review, each value it sets takes precedence, and the Roles section supplies the other. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
+`<N>` is the pull request number, and each re-review (step 7) raises the pass number in both names. The agent id, model and effort are the reviewer's in the Roles section, and `orca agent installed` lists the ids. If the issue sets a model or effort for the review, each value it sets takes precedence, and the Roles section supplies the other. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
 
 If the reviewer can't start, or stops on a usage limit, tell the owner and wait. Don't substitute another agent or model.
 
@@ -103,7 +104,7 @@ Triage each blocking finding before you fix anything. Write one line per finding
 
 Fix what you marked to fix, and say how in your response. Minor suggestions are optional. Then:
 
-- **If you fixed anything**, push the fixes, then dispatch a re-review with the same template and command, in a new worker with a new name such as `review-pr-<N>-pass2`. Fill in Review history so the new reviewer has the earlier findings, your triage of each one with its evidence, and the pass count. The re-reviewer settles your triage of each finding you didn't fix. Don't send the re-review to the earlier worker, which would reuse its session.
+- **If you fixed anything**, push the fixes, then dispatch a re-review with the same template and command, in a new worker named for its pass, such as `--name review-pr-<N>-pass2 --display-name "Reviewer: PR #<N> pass 2"`. Fill in Review history so the new reviewer has the earlier findings, your triage of each one with its evidence, and the pass count. The re-reviewer settles your triage of each finding you didn't fix. Don't send the re-review to the earlier worker, which would reuse its session.
 - **If you fixed nothing**, because you triaged every blocking finding away, don't dispatch a re-review. Take the triage, with its evidence, to the owner.
 
 Don't argue a point back and forth with the reviewer. If you disagree with a blocking finding for a reason other than scope or reachability, a re-reviewer keeps one you triaged, or a finding questions the acceptance criteria themselves, stop and take it to the owner with your evidence; the owner settles it.
@@ -163,17 +164,18 @@ Merge only when the owner tells you to. Then, in order:
    gh api -X DELETE "repos/{owner}/{repo}/issues/<N>/labels/agent-ready"
    ```
 
-   Then start its implementer in a fresh workspace:
+   Then start its implementer in a fresh workspace, and name the workspace:
 
    ```sh
    git fetch origin
-   orca worktree create --repo name:<repo> --name <short-name> --branch <type>/<short-topic> \
+   orca worktree create --repo name:<repo> --name <N>-<topic> --branch <type>/<N>-<topic> \
      --base-branch origin/main --issue <N> --no-parent \
      --agent <agent id> --model <model> --effort <effort> \
      --prompt "Run the implementer skill for <issue link>" --json
+   orca worktree set --worktree <id> --display-name "Implementer: #<N> <topic>"
    ```
 
-   The agent id, model and effort are the implementer's in the Roles section, and any value that issue sets for its implementer takes precedence. `--no-parent` makes the new workspace top-level, so the cleanup that removes yours leaves it alone. If the start fails, or Orca can't confirm it, leave the label off and say so in your report, with the error, so the issue can't start twice. One issue starts per merge, so follow-ups start one at a time rather than all at once.
+   `<topic>` is a few words joined by hyphens, for example `31-export-csv`, `feat/31-export-csv` and `Implementer: #31 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`. The agent id, model and effort are the implementer's in the Roles section, and any value that issue sets for its implementer takes precedence. `--no-parent` makes the new workspace top-level, so the cleanup that removes yours leaves it alone. If the start fails, or Orca can't confirm it, leave the label off and say so in your report, with the error, so the issue can't start twice. A failed rename doesn't undo the start; just report it. One issue starts per merge, so follow-ups start one at a time rather than all at once.
 5. Mark the workspace done: `orca worktree set --worktree <id> --workspace-status completed`, with the id from step 2.
 6. Report to the owner: the merge commit, the issue you started with the workspace and branch the result names, or why you started none, and any checks still needed on other hosts.
 7. Leave the workspace in place. Orca's "Delete merged workspaces" cleanup rule removes it, with its merged branch, once it goes quiet. Removing it yourself would end this session partway through.
