@@ -51,7 +51,7 @@ Keep your depth, and follow each problem as far as it goes. Then, before you mak
 - **Unsure.** The finding stays blocking. Say what would settle it.
 - **Exceptions.** Data loss, security holes, leaked credentials, and destructive or irreversible actions block even when unlikely, whatever the answer. Name the exception in the finding. Input that crosses a trust boundary, from users, the network or files from others, always counts as reachable.
 
-The same rules apply to the findings of a QA request, and to the defects you list under "New issues for the owner". A new issue that the supported setup can't reach goes under "Outside the supported setup" instead.
+The same rules apply to the findings of a QA request, and to the defects you list under "New issues for the owner". A new issue that the supported setup can't reach goes under "Outside the supported setup" instead, unless an exception covers it; then it stays under "New issues for the owner", with its evidence and the exception.
 
 ## 5. Report the verdict
 

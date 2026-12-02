@@ -97,7 +97,7 @@ Don't merge until the owner says so. The owner reviews the change once it has pa
 Triage each blocking finding before you fix anything. Write one line per finding: is it inside the issue's scope, can the supported setup reach it, and how severe is it. The supported setup is what AGENTS.md, the README and the issue document, plus what the existing code already guarantees. Check reachability against the docs and the code, and by trying the supported path where that's cheap. Each line ends in one of four outcomes:
 
 - **Fix it**: in scope, and reachable or an exception. The exceptions are data loss, security holes, leaked credentials, and destructive or irreversible actions. Input that crosses a trust boundary, from users, the network or files from others, always counts as reachable.
-- **Note it**: outside the supported setup, with the evidence that rules it out.
+- **Note it**: outside the supported setup, with the evidence that rules it out, and no exception applies.
 - **Follow-up candidate**: real, but outside the issue's scope, so it waits for the owner under "Only this issue".
 - **Take it to the owner**: you disagree with it for another reason, or it questions the acceptance criteria themselves.
 
