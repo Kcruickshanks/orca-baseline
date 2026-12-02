@@ -55,7 +55,9 @@ Go through the summary from step 1 item by item. Each one is now in a comment, a
 
 ## 5. Start the next session
 
-Ask the owner whether to start the next session now. Once they agree, start it in Orca with the agent id, model and effort from the starter prompt's `Start:` line; `orca agent installed` lists the ids. Pass the prompt's text below the `---` line as `--prompt`.
+Ask the owner whether to start the next session now. Once they agree, start it in Orca with the agent id, model and effort from the starter prompt's `Start:` line; `orca agent installed` lists the ids.
+
+Save the prompt's text below the `---` line to a file with your file tool, and pass the file's contents as `--prompt`. Never paste the prompt into the command: inside double quotes, the shell runs whatever is in backticks and expands `$`, so the role name in backticks would be lost or run as a command. The commands below read the file in a POSIX shell. In PowerShell, use `--prompt (Get-Content -Raw <prompt-file>)` instead. Windows PowerShell 5.1 drops double quotes inside a program's arguments, so leave them out of the prompt.
 
 - **New work**, such as another issue, gets a fresh workspace from the latest `main`. Leave out `--issue` and `--branch` if there is no issue yet, such as for a coordinator who will write one.
 
@@ -63,14 +65,14 @@ Ask the owner whether to start the next session now. Once they agree, start it i
   git fetch origin
   orca worktree create --repo name:<repo> --name <short-name> --branch <type>/<short-topic> \
     --base-branch origin/main --issue <N> --no-parent \
-    --agent <agent id> --model <model> --effort <effort> --prompt "<starter prompt>" --json
+    --agent <agent id> --model <model> --effort <effort> --prompt "$(cat <prompt-file>)" --json
   ```
 
 - **Continuing the same work** in an existing workspace, such as this one, starts the agent there. `orca worktree current --json` gives this workspace's id in `result.worktree.id`.
 
   ```sh
   orca agent launch --worktree <id> --agent <agent id> --model <model> --effort <effort> \
-    --prompt "<starter prompt>" --json
+    --prompt "$(cat <prompt-file>)" --json
   ```
 
 Tell the owner where the new session started. Without their go-ahead, give them the command instead of running it. The starter prompt stays in the task-state comment either way.

@@ -68,7 +68,7 @@ orca orchestration worker-start --agent <reviewer agent id> --model <model> --ef
   --worktree new-child --name review-pr-<N> --spec-file <review-request.md>
 ```
 
-The agent id, model and effort are the reviewer's in the Roles section, and `orca agent installed` lists the ids. If the issue sets a model or effort for the review, each value it sets takes precedence, and the Roles section supplies the other. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca releases the finished worker, and the "Delete released orchestration worker workspaces" rule then removes its workspace. If the start receipt says `keepOpenByDefault`, Orca keeps the worker open instead, so release it yourself once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`.
+The agent id, model and effort are the reviewer's in the Roles section, and `orca agent installed` lists the ids. If the issue sets a model or effort for the review, each value it sets takes precedence, and the Roles section supplies the other. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
 
 If the reviewer can't start, or stops on a usage limit, tell the owner and wait. Don't substitute another agent or model.
 
