@@ -18,6 +18,7 @@ The writer is too close to the work to see everything. An independent reviewer c
 - Read AGENTS.md and the README it points to for the verification commands, supported hosts and data rules. Check the Roles section: confirm that you are the reviewer for this project. If the project has no Roles section, ask whoever requested the review. Skim the decision log so you can tell a deliberate choice from a regression.
 - Read the review request, including its review history on a re-review. With a pull request, run `gh pr view <N> --json title,body,comments,reviews` and `gh issue view <issue> --json title,body,comments`. The plain views leave out the comments and reviews, which is where scope changes, review requests and earlier verdicts are recorded. The acceptance criteria are the bar. With no issue, use the acceptance criteria the owner or coordinator supplied.
 - Note the base and the candidate. With a pull request, the base is where `main` was and the candidate is its head. Without one, use what the request names: a base revision compared with a working tree, or an empty base for a new repo.
+- Note the supported setup: what AGENTS.md, the README and the issue document (the hosts, how the project is installed and run, and the inputs it accepts), plus what the existing code already guarantees. Step 4 judges each finding against it.
 
 ## 2. Read the whole diff
 
@@ -40,7 +41,19 @@ git switch --detach <candidate>
 
 Verify an uncommitted candidate in place, without modifying it. Run the verification the project requires for this kind of change; AGENTS.md may require some checks only for certain changes. Where the issue names a boundary or cutoff, confirm the behavior on each side of it. Record which host you used, which optional checks you skipped, and any required check you couldn't run.
 
-## 4. Report the verdict
+## 4. Check that each finding can happen
+
+Keep your depth, and follow each problem as far as it goes. Then, before you make a finding blocking, ask whether its failure can happen in the supported setup:
+
+- **Preconditions and reachability.** State what the failure needs, such as a host, a layout, an input or a state. Answer whether the supported setup reaches it: *yes*, *no* or *unsure*. Cite the evidence for the answer: the documented command, the code path, or the guarantee that produces the precondition or rules it out.
+- **The failure, not the demonstration.** You may have shown the failure through an unusual setup. Ask whether a supported path reaches the same failure. If one does, the finding blocks; name that path.
+- **No.** Unless an exception applies, the finding doesn't block: list it under "Outside the supported setup" with its preconditions, for the owner to decide on.
+- **Unsure.** The finding stays blocking. Say what would settle it.
+- **Exceptions.** Data loss, security holes, leaked credentials, and destructive or irreversible actions block even when unlikely, whatever the answer. Name the exception in the finding. Input that crosses a trust boundary, from users, the network or files from others, always counts as reachable.
+
+The same rules apply to the findings of a QA request, and to the defects you list under "New issues for the owner". A new issue that the supported setup can't reach goes under "Outside the supported setup" instead, unless an exception covers it; then it stays under "New issues for the owner", with its evidence and the exception.
+
+## 5. Report the verdict
 
 Use this format:
 
@@ -48,13 +61,14 @@ Use this format:
 Verdict: APPROVE | CHANGES REQUESTED
 Host: <where you ran checks>
 Checked: one line per criterion, with the evidence
-Blocking findings: numbered; file:line, the criterion it breaks, why, and a suggested direction
+Blocking findings: numbered; file:line, the criterion it breaks, why, its preconditions, whether the supported setup reaches them (yes, no or unsure) with the evidence, any exception that applies, and a suggested direction
 Non-blocking suggestions: numbered
+Outside the supported setup: numbered; findings the supported setup can't reach and no exception covers, each with its preconditions and the evidence, for the owner to decide on
 Checks still needed: exact commands for hosts you couldn't use
 New issues for the owner: re-reviews only; unrelated defects noticed for the first time
 ```
 
-APPROVE means every criterion is met and the required verification passed. A finding is blocking only if it breaks a criterion or is a real correctness or data-safety problem.
+APPROVE means every criterion is met and the required verification passed. A finding is blocking only if it breaks a criterion or is a real correctness or data-safety problem, and step 4 keeps it blocking. Findings listed under "Outside the supported setup" don't prevent an APPROVE.
 
 Deliver the report to each place the request names:
 
@@ -70,6 +84,11 @@ Send findings back to the writer, through the owner or coordinator if you have n
 
 ## Re-reviews
 
-On a re-review, check that each earlier blocking finding is fixed and that the fixes broke nothing else. Only two things can block: an earlier finding that is still open, or a problem the fixes introduced. Don't reopen points you accepted or add new preferences. If you notice an unrelated defect you missed before, list it under "New issues for the owner" rather than as blocking; the owner decides whether it belongs in this change or a follow-up issue.
+On a re-review, check that each earlier blocking finding is fixed and that the fixes broke nothing else. Only two things can block: an earlier finding that is still open, or a problem the fixes introduced, which goes through step 4 like any other finding. Don't reopen points you accepted or add new preferences. If you notice an unrelated defect you missed before, list it under "New issues for the owner" rather than as blocking; the owner decides whether it belongs in this change or a follow-up issue.
+
+The review history may record the implementer's triage of an earlier finding it didn't fix: outside the supported setup, or outside the issue's scope, with its evidence. Settle each one:
+
+- **Accept the triage.** The finding becomes a note for the owner, under "Outside the supported setup", or under "New issues for the owner" if it's outside the issue's scope.
+- **Keep it blocking.** Name the supported path that reaches the failure, or the exception that applies, and for one triaged as outside the scope, the criterion it breaks. *Unsure* isn't enough here, because the implementer has given evidence. The owner decides any finding you keep blocking.
 
 After the second re-review (three passes in all) without approval, stop. Report the open findings and hand the decision to the owner, unless the issue sets a different limit.

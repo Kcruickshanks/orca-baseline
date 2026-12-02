@@ -87,18 +87,28 @@ Hand the request to the owner instead only for a major reason:
 - Verification: <commands, and which ones you ran on which host>
 - Known gaps: <checks still needed on other hosts, anything deliberately left out>
 - Report to: <the pull request, and whoever dispatched the review>
-- Review history: <"first review", or "re-review N of M" with the previous verdict or a link to it, and each earlier blocking finding with your response>
+- Review history: <"first review", or "re-review N of M" with the previous verdict or a link to it, and each earlier blocking finding with your triage line (step 7) and your response: how you fixed it, or the evidence for leaving it>
 ```
 
 Don't merge until the owner says so. The owner reviews the change once it has passed review and decides the merge; step 8 covers what to do when told to merge.
 
 ## 7. Respond to the review
 
-Fix each blocking finding, and say how in your response. Minor suggestions are optional. Push the fixes, then dispatch a re-review with the same template and command, in a new worker with a new name such as `review-pr-<N>-pass2`, and fill in Review history so the new reviewer has the earlier findings and the pass count. Don't send the re-review to the earlier worker, which would reuse its session.
+Triage each blocking finding before you fix anything. Write one line per finding: is it inside the issue's scope, can the supported setup reach it, and how severe is it. The supported setup is what AGENTS.md, the README and the issue document, plus what the existing code already guarantees. Check reachability against the docs and the code, and by trying the supported path where that's cheap. Each line ends in one of four outcomes:
 
-Don't argue a point back and forth with the reviewer. If you disagree with a blocking finding, or it questions the acceptance criteria themselves, stop and take it to the owner with your evidence; the owner settles it.
+- **Fix it**: in scope, and reachable or an exception. The exceptions are data loss, security holes, leaked credentials, and destructive or irreversible actions. Input that crosses a trust boundary, from users, the network or files from others, always counts as reachable.
+- **Note it**: outside the supported setup, with the evidence that rules it out, and no exception applies.
+- **Follow-up candidate**: real, but outside the issue's scope, so it waits for the owner under "Only this issue".
+- **Take it to the owner**: you disagree with it for another reason, or it questions the acceptance criteria themselves.
 
-When the reviewer approves, report to the owner: the pull request, the verdict, any checks still needed on other hosts, and each judgment call you made that the owner should confirm, such as how you read an ambiguous criterion. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread. If the change still isn't approved after the second re-review (three review passes in all), stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. The issue may set a different limit.
+Fix what you marked to fix, and say how in your response. Minor suggestions are optional. Then:
+
+- **If you fixed anything**, push the fixes, then dispatch a re-review with the same template and command, in a new worker with a new name such as `review-pr-<N>-pass2`. Fill in Review history so the new reviewer has the earlier findings, your triage of each one with its evidence, and the pass count. The re-reviewer settles your triage of each finding you didn't fix. Don't send the re-review to the earlier worker, which would reuse its session.
+- **If you fixed nothing**, because you triaged every blocking finding away, don't dispatch a re-review. Take the triage, with its evidence, to the owner.
+
+Don't argue a point back and forth with the reviewer. If you disagree with a blocking finding for a reason other than scope or reachability, a re-reviewer keeps one you triaged, or a finding questions the acceptance criteria themselves, stop and take it to the owner with your evidence; the owner settles it.
+
+When the reviewer approves, report to the owner: the pull request, the verdict, any checks still needed on other hosts, the notes and follow-up candidates from every pass, yours and the reviewer's, and each judgment call you made that the owner should confirm, such as how you read an ambiguous criterion. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread. If the change still isn't approved after the second re-review (three review passes in all), stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. List the notes and follow-up candidates there too. Either way, the owner decides any follow-ups at merge time. The issue may set a different limit.
 
 Keep progress notes in the issue or pull request rather than new documents. Ask the owner before adding Markdown files.
 
