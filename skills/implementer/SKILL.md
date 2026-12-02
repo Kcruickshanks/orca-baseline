@@ -15,7 +15,7 @@ One writer per branch keeps history clean and review manageable. The issue is yo
 
 ## 1. Load the contract
 
-- Run `gh issue view <N> --json title,body,comments`. The plain view leaves out the comments, which is where scope changes and corrections are recorded. The acceptance criteria define done. If there is no issue, use the owner's written task and confirm the criteria with them first. Ask about anything ambiguous before coding.
+- Run `gh issue view <N> --json title,body,comments`. The plain view leaves out the comments, which is where scope changes and corrections are recorded. The acceptance criteria define done. If there is no issue, use the owner's written task and confirm the criteria with them first. Ask about anything ambiguous before coding. An `agent-ready` issue (step 7) reaches you without a coordinator, so if its criteria are unclear or need a decision, ask the owner the same way.
 - Read AGENTS.md and the README it points to for setup, verification commands, supported hosts, data rules and design context. Check the Roles section: confirm that you are the implementer for this project, and note who reviews. If the project has no Roles section, ask the owner.
 - Read the decision log, `git log -p` on the paths you will touch, and the code with its tests. Don't silently contradict an earlier decision.
 
@@ -98,7 +98,7 @@ Triage each blocking finding before you fix anything. Write one line per finding
 
 - **Fix it**: in scope, and reachable or an exception. The exceptions are data loss, security holes, leaked credentials, and destructive or irreversible actions. Input that crosses a trust boundary, from users, the network or files from others, always counts as reachable.
 - **Note it**: outside the supported setup, with the evidence that rules it out, and no exception applies.
-- **Follow-up candidate**: real, but outside the issue's scope, so it waits for the owner under "Only this issue".
+- **Follow-up candidate**: real, but outside the issue's scope, so under "Only this issue" you don't fix it here. You file it as its own issue when you report (below).
 - **Take it to the owner**: you disagree with it for another reason, or it questions the acceptance criteria themselves.
 
 Fix what you marked to fix, and say how in your response. Minor suggestions are optional. Then:
@@ -108,7 +108,37 @@ Fix what you marked to fix, and say how in your response. Minor suggestions are 
 
 Don't argue a point back and forth with the reviewer. If you disagree with a blocking finding for a reason other than scope or reachability, a re-reviewer keeps one you triaged, or a finding questions the acceptance criteria themselves, stop and take it to the owner with your evidence; the owner settles it.
 
-When the reviewer approves, report to the owner: the pull request, the verdict, any checks still needed on other hosts, the notes and follow-up candidates from every pass, yours and the reviewer's, and each judgment call you made that the owner should confirm, such as how you read an ambiguous criterion. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread. If the change still isn't approved after the second re-review (three review passes in all), stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. List the notes and follow-up candidates there too. Either way, the owner decides any follow-ups at merge time. The issue may set a different limit.
+When the reviewer approves, or the change still isn't approved after the second re-review (three review passes in all, unless the issue sets a different limit), file the follow-ups, then report to the owner.
+
+**File the follow-ups.** File each of these as its own GitHub issue, in the repo where the fix belongs, and file a finding only once, even if it appears in both lists:
+
+- your follow-up candidates, from every pass;
+- the reviewer's "New issues for the owner", from every pass.
+
+Don't file notes: your "note it" outcomes and the reviewer's "Outside the supported setup" items. They stay one line each in your report, and the owner says "file it" if one matters.
+
+Write each issue under the coordinator's headings: Goal, Scope, Out of scope, Acceptance criteria (as checkboxes), Verification and Context. State the problem, the evidence, and what's still unknown. Deeper testing is that issue's work, not this change's. Context links this pull request and the review that found it, and says the implementer filed it.
+
+Give an issue the `agent-ready` label only if all of these hold:
+
+- it's one issue's worth of work;
+- it needs no new scope, architecture or acceptance-criteria decision;
+- it touches no credentials or permissions, and takes no destructive or irreversible action;
+- its acceptance criteria can be checked.
+
+Otherwise file it without the label, and a coordinator shapes it when the owner picks it. An `agent-ready` issue skips the coordinator: a merge starts its implementer (step 8). Before you apply the label in a repo, create it there. `--force` makes that safe to repeat, so the label reaches every repo, new projects included:
+
+```sh
+gh label create agent-ready --force --repo <owner>/<repo> \
+  --description "Small, low-risk follow-up an implementer can run without a coordinator"
+gh issue create --repo <owner>/<repo> --title "<title>" --body-file <issue.md> --label agent-ready
+```
+
+Leave out `--label agent-ready` for an issue that doesn't qualify.
+
+**Report to the owner.** On approval, report the pull request, the verdict, any checks still needed on other hosts, each issue you filed with its link and whether it's `agent-ready`, the notes from every pass, yours and the reviewer's, and each judgment call you made that the owner should confirm, such as how you read an ambiguous criterion. Name the issue the merge will start, the oldest open `agent-ready` issue in this repo (step 8's query), for example "Merging starts #31.", or say that none is open. Post that line on the pull request too, where step 8 reads it. The owner may answer "merge, hold #31", or remove the label. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread.
+
+At the pass limit, stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. Give each issue you filed with its link and whether it's `agent-ready`, the notes, and the issue the merge will start, with that line posted on the pull request too. Either way, the owner decides any follow-ups at merge time.
 
 Keep progress notes in the issue or pull request rather than new documents. Ask the owner before adding Markdown files.
 
@@ -119,6 +149,31 @@ Merge only when the owner tells you to. Then, in order:
 1. Read the latest verdict and the current head with `gh pr view <N> --json reviews,comments,headRefOid`. The reviewed commit is the Candidate in the review request that verdict answers, which the verdict should also name. Don't go by the review's `commit.oid`: GitHub records the head at the moment the review is posted, which may be a later push. If the verdict isn't APPROVE, or the reviewed commit is missing, unclear or not `headRefOid`, say so and wait for the owner to confirm the exact head commit. The reviewed commit, or the one the owner confirms, is the one you merge.
 2. Merge with `gh pr merge <N> --squash --match-head-commit <that commit>`, so a push after the check stops the merge. If the owner has already merged it, go on to the next step. Confirm that `gh pr view <N> --json state,mergeCommit` shows `MERGED`.
 3. Update the permanent checkout, the first entry in `git worktree list`. If it's on `main` and `git -C <path> status --porcelain` prints nothing, run `git -C <path> pull --ff-only`. Otherwise leave it and tell the owner, unless the project's AGENTS.md says what to do. Then do anything else AGENTS.md lists for after a merge.
-4. Mark the workspace done: `orca worktree set --worktree <id> --workspace-status completed`, with the id from step 2.
-5. Report to the owner: the merge commit, and any checks still needed on other hosts.
-6. Leave the workspace in place. Orca's "Delete merged workspaces" cleanup rule removes it, with its merged branch, once it goes quiet. Removing it yourself would end this session partway through.
+4. Start the next `agent-ready` issue, at most one per merge. Find the oldest open one in this repo:
+
+   ```sh
+   gh issue list --label agent-ready --state open --search "sort:created-asc" --limit 1 --json number,title
+   ```
+
+   Start it only if it's the issue this pull request's "Merging starts" line named and the owner didn't hold it. Otherwise, or if the query returns nothing, start nothing, because the owner hasn't seen any other issue named for this merge. That covers a queue that changed since the report, an issue the owner held, and a step resumed after this merge already claimed its issue.
+
+   Claim the issue by removing its label: Orca workspaces are per machine, so the label is the only shared record of what's started. Go on only if that succeeds. It fails if the label is already gone, because the owner removed it or another merge claimed the issue first; then start nothing and report it. (`gh issue edit --remove-label` reports success even when the label is already gone, so it can't serve as the claim.)
+
+   ```sh
+   gh api -X DELETE "repos/{owner}/{repo}/issues/<N>/labels/agent-ready"
+   ```
+
+   Then start its implementer in a fresh workspace:
+
+   ```sh
+   git fetch origin
+   orca worktree create --repo name:<repo> --name <short-name> --branch <type>/<short-topic> \
+     --base-branch origin/main --issue <N> --no-parent \
+     --agent <agent id> --model <model> --effort <effort> \
+     --prompt "Run the implementer skill for <issue link>" --json
+   ```
+
+   The agent id, model and effort are the implementer's in the Roles section, and any value that issue sets for its implementer takes precedence. `--no-parent` makes the new workspace top-level, so the cleanup that removes yours leaves it alone. If the start fails, or Orca can't confirm it, leave the label off and say so in your report, with the error, so the issue can't start twice. One issue starts per merge, so follow-ups start one at a time rather than all at once.
+5. Mark the workspace done: `orca worktree set --worktree <id> --workspace-status completed`, with the id from step 2.
+6. Report to the owner: the merge commit, the issue you started with the workspace and branch the result names, or why you started none, and any checks still needed on other hosts.
+7. Leave the workspace in place. Orca's "Delete merged workspaces" cleanup rule removes it, with its merged branch, once it goes quiet. Removing it yourself would end this session partway through.
