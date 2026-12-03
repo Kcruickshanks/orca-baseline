@@ -85,14 +85,14 @@ Save the prompt's text below the `---` line to a file with your file tool, as UT
     --prompt "$(cat <prompt-file>)" --json
   ```
 
-Record each start on its issue, because Orca workspaces are per machine and a comment is the only record every machine sees. A coordinator who will write a new issue has no issue yet, so skip the record then. Otherwise, on the issue, or on the tracking issue for an unfiled item:
+Record each start in a new workspace on GitHub, because Orca workspaces are per machine and a comment is the only record every machine sees. Continuing the same work in an existing workspace adds no record, because the first start's record still covers it. The record goes on the pick's issue, or on its tracking issue for an unfiled item. Skip it only when there's neither, such as for a coordinator who will write an issue for a standalone idea. To record a start:
 
 - Just before the launch, comment `Starting <role> for <pick> from <your workspace>.`, with the starter prompt or a link to it. `<pick>` is `#<N>`, or `#<N> item <k>` for an unfiled item. Your workspace's display name says whose start it is.
 - Read the comments again. If an earlier `Starting` comment for the same pick and role is there, it owns the start: delete yours with `gh api -X DELETE "repos/{owner}/{repo}/issues/comments/<id>"`, using the id at the end of your comment's link, and don't launch.
 - Once Orca confirms the launch, comment `Started <role> for <pick> in <workspace> on <branch>.`
 - If Orca rejects the launch and nothing started, delete your `Starting` comment, so the pick can be chosen again, and report the error. If Orca can't confirm either way, keep the comment, add the error under it, and report the start as unconfirmed.
 
-A `Starting` comment that's still there marks the pick as started. A ranking of next issues leaves out a pick with one for an implementer, and a pick that needs scoping if it has one for a coordinator.
+A `Starting` comment that's still there marks the pick it names as started, and only that pick: one for `#18 item 5` doesn't mark item 6. A ranking of next issues leaves out a pick with one for an implementer, and a pick that needs scoping if it has one for a coordinator. It lists each pick it leaves out, so a record whose session has ended can't hide work.
 
 If the owner said hold, give them the command instead of running it, and report Next as "on hold". The starter prompt stays in the task-state comment either way.
 
