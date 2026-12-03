@@ -175,13 +175,13 @@ Reply "merge, go" to start #<n>, "merge, start #<m>" for another, or "merge" to 
 
 Post the Merging starts line or the Next up block on the pull request too, where step 8 reads it. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread.
 
-**Rank Next up.** Read the open issues in this repo with `gh issue list --state open --json number,title,body,labels`, and the comments on any tracking issue among them, where the owner may have set an order. List up to three, ranked by these rules, in order:
+**Rank Next up.** Read every open issue in this repo with `gh issue list --state open --limit 1000 --json number,title,body,labels`, since the default stops at 30; if it returns as many issues as the limit, raise the limit and read again. Also read the comments on any tracking issue among them, where the owner may have set an order. Leave out the issues this pull request closes (`gh pr view <N> --json closingIssuesReferences`). Also leave out any pick that's already started: its issue, or its tracking issue for an unfiled item, has a `Starting <role> for <pick>` comment (`handoff` step 5) for the role it would start. List up to three of the rest, ranked by these rules, in order:
 
 1. The owner's written order wins, such as a tracking issue's list or a dated note. Skip parked items.
 2. Issues this merge unblocks, or that block others, come up.
 3. Issues that would clash with work in progress, such as an open pull request on the same files, come down.
 
-An item of a tracking issue that isn't filed yet can be listed as `#<tracking issue> item <k>`. Give each entry one reason. It runs without the owner if its criteria are approved, which the coordinator records under Context when it files the issue; otherwise it needs the owner to scope it with a coordinator.
+An item of a tracking issue that isn't filed yet is listed, and named in the replies, as `#<tracking issue> item <k>`, such as "merge, start #18 item 4". Give each entry one reason. It runs without the owner if its criteria are approved, which the coordinator records under Context when it files the issue; otherwise it needs the owner to scope it with a coordinator. If nothing is left to list, the block reads `Next up: none`, and the last line reads `Reply "merge".`
 
 At the pass limit, stop and send the same report, with these two lines in place of its first two:
 
@@ -211,13 +211,13 @@ Merge only when the owner tells you to. Then, in order:
 
    Start it only if it's the issue this pull request's "Merging starts" line named and the owner didn't hold it. Otherwise, or if the query returns nothing, start nothing, because the owner hasn't seen any other issue named for this merge. That covers a queue that changed since the report, an issue the owner held, and a step resumed after this merge already claimed its issue.
 
-   Claim the issue by removing its label: Orca workspaces are per machine, so the label is the only shared record of what's started. Go on only if that succeeds. It fails if the label is already gone, because the owner removed it or another merge claimed the issue first; then start nothing and report it. (`gh issue edit --remove-label` reports success even when the label is already gone, so it can't serve as the claim.)
+   Claim the issue by removing its label: Orca workspaces are per machine, so the label is the claim every machine can see, and removing it can only succeed once. Go on only if that succeeds. It fails if the label is already gone, because the owner removed it or another merge claimed the issue first; then start nothing and report it. (`gh issue edit --remove-label` reports success even when the label is already gone, so it can't serve as the claim.)
 
    ```sh
    gh api -X DELETE "repos/{owner}/{repo}/issues/<N>/labels/agent-ready"
    ```
 
-   Then start its implementer in a fresh workspace, and name the workspace:
+   Then start its implementer in a fresh workspace, name the workspace, and record the start on the issue as `handoff` step 5 describes, so a later Next up skips it:
 
    ```sh
    git fetch origin
@@ -230,7 +230,13 @@ Merge only when the owner tells you to. Then, in order:
 
    `<topic>` is a few words joined by hyphens, for example `31-export-csv`, `feat/31-export-csv` and `Implementer: #31 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`, or from `result.launch.worktreeId` if that's missing. The agent id, model and effort are the implementer's in the Roles section, and any value that issue sets for its implementer takes precedence. `--no-parent` makes the new workspace top-level, so the cleanup that removes yours leaves it alone. If the start fails, or Orca can't confirm it, leave the label off and say so in your report, with the error, so the issue can't start twice. A failed rename doesn't undo the start; just report it. One issue starts per merge, so follow-ups start one at a time rather than all at once.
 
-   **Next up.** "Merge, go" starts the top pick, "merge, start #<m>" starts #<m> if the block lists it, and a plain "merge" starts nothing more. Start the pick only if it's still open. Write its starter prompt as `handoff` step 3 describes: for an implementer if its criteria are approved, or for a coordinator if it needs shaping. Post it on the issue, or on the tracking issue for an unfiled item, under the heading `Started after PR #<N> merged.` That comment records the start: if the issue already has one under this heading, this merge's start was made, so start nothing and report it. Then start the session with `handoff` step 5's commands and naming, such as `Implementer: #31 export-csv`, or `Coordinator: #18 item 3` for an unfiled item. If the start fails, report it with the error.
+   **Next up.** "Merge, go" starts the top pick, "merge, start <pick>" starts that pick if the block lists it, and a plain "merge" starts nothing more. The pick starts an implementer if its criteria are approved, or a coordinator if it needs shaping. Read its issue, or its tracking issue for an unfiled item, with the comments, and look for a `Starting <role> for <pick>` comment for that role (`handoff` step 5):
+
+   - **None, and the issue is open**: write the starter prompt as `handoff` step 3 describes, then record the start and launch the session with `handoff` step 5's record, commands and naming, such as `Implementer: #31 export-csv`, or `Coordinator: #18 item 3` for an unfiled item.
+   - **The issue is closed, or the comment was posted before this pull request merged**: another start owns it, so start nothing and report why.
+   - **The comment was posted after this pull request merged**: this step began the start and was interrupted. If a result follows the comment, report that result. If none does, look for the workspace on this machine in `orca worktree list --json`: one in this repo (`repoId`) with the pick's `linkedIssue` or display name. If it's there, comment its result. If it isn't, launch now and comment the result. If Orca can't tell you, report the start as unconfirmed and launch nothing.
+
+   If a launch fails, its record holds the error, so the pick can't start twice; report it with the error.
 5. Mark the workspace done: `orca worktree set --worktree <id> --workspace-status completed`, with the id from step 2.
 6. Report to the owner in this shape, with the workspace and branch the start's result names:
 

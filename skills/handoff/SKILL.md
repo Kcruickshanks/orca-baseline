@@ -85,6 +85,8 @@ Save the prompt's text below the `---` line to a file with your file tool, as UT
     --prompt "$(cat <prompt-file>)" --json
   ```
 
+Record each start on its issue, because Orca workspaces are per machine and a comment is the only record every machine sees. Just before the launch, comment `Starting <role> for <pick>.` with the starter prompt or a link to it, on the issue, or on the tracking issue for an unfiled item. `<pick>` is `#<N>`, or `#<N> item <k>` for an unfiled item. Once Orca confirms the launch, comment `Started <role> for <pick> in <workspace> on <branch>.` If the launch fails or Orca can't confirm it, comment the error instead. An implementer ranking the next issues skips a pick that already has a `Starting` comment for the role it would start.
+
 If the owner said hold, give them the command instead of running it, and report Next as "on hold". The starter prompt stays in the task-state comment either way.
 
 The next goal starts in a fresh session unless the owner decides otherwise.
