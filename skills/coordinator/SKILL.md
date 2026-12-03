@@ -28,7 +28,7 @@ If the idea contradicts an earlier decision, raise it with the owner before draf
 
 ## 2. Shape the issue with the owner
 
-Agree on each part, in the owner's words first:
+Shape each part from the owner's words first:
 
 - **Goal**: the one outcome this task delivers.
 - **Scope** and **out of scope**: what is deferred, so the implementer doesn't gold-plate.
@@ -37,11 +37,24 @@ Agree on each part, in the owner's words first:
 - **Hosts**: if setup, dependencies, paths or subprocesses change, the issue requires updating the instructions for every host the project supports, in the same change.
 - **Supported setup**: if the task must handle more than AGENTS.md and the README document, or may handle less, the issue says so. Otherwise those documents define the supported setup, which reviews judge each finding against.
 
-Only the owner approves scope. Confirm the criteria with them before drafting.
+Only the owner approves scope, and they approve it once, with the draft. Settle what the code, the docs and earlier decisions already answer. Keep each choice that's the owner's for the draft, as a question with your recommended answer, rather than asking it on its own.
 
-## 3. Create the issue
+## 3. Show the draft, then file it
 
-Show the owner the draft. When they approve it:
+Show the owner the draft issue with this message. It's the whole message, and a line with nothing to report reads "none":
+
+```text
+Draft: <issue title>  <link>
+Your calls:
+1. <question>? Recommended: <answer>, because <one reason>.
+Settled by me: <item>, because <evidence>.   (one line each, or "none")
+Reply "approve" to file and start it, "approve, hold" to file it only, or say what to change.
+```
+
+The link points to the draft, such as a comment on a tracking issue; leave it out if the draft is only in the chat. Put first any question whose answer changes which options make sense. A plain "approve" accepts each recommended answer. If the owner answers differently or asks for a change, revise the draft and show it again.
+
+- **"Approve"** files the issue and starts the implementer (Hand-off).
+- **"Approve, hold"** files the issue without starting it.
 
 ```sh
 gh issue create --title "<short imperative title>" --body-file <draft.md>
@@ -60,7 +73,9 @@ Use this body:
 <links to the issues, PRs and decisions this builds on>
 ```
 
-Reviews stop after three passes by default (see the `reviewer` skill). If the task is risky or unusually large, ask the owner whether it needs a different review limit, or a different model or effort for a role than the Roles section lists, and note any of these under Context.
+Under Context, record the approval and its date, such as "Approved by the owner, 2026-12-03; start held." The implementer ranking the next issues after a merge reads it to tell an issue an implementer can start from one that needs shaping first.
+
+Reviews stop after three passes by default (see the `reviewer` skill). If the task is risky or unusually large, propose any different review limit, or a different model or effort for a role than the Roles section lists, under Context in the draft, with the reason. The owner approves them with the issue, so don't ask about them separately.
 
 ## 4. Flag any decision for the pull request
 
@@ -68,7 +83,7 @@ If the task settles an architectural choice, say so in the issue and add an acce
 
 ## Hand-off
 
-Give the owner the issue number. When the owner says to start it, start the implementer in a fresh Orca workspace on a short-lived branch from the latest `main`, then name the workspace:
+On "approve", start the implementer in a fresh Orca workspace on a short-lived branch from the latest `main`, then name the workspace:
 
 ```sh
 git fetch origin
@@ -79,6 +94,6 @@ orca worktree create --repo name:<repo> --name <N>-<topic> --branch <type>/<N>-<
 orca worktree set --worktree <id> --display-name "Implementer: #<N> <topic>"
 ```
 
-`<N>` is the issue number and `<topic>` a few words joined by hyphens, for example `12-export-csv`, `feat/12-export-csv` and `Implementer: #12 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`, or from `result.launch.worktreeId` if that's missing. The agent id, model and effort are the implementer's in the Roles section, and `orca agent installed` lists the ids. Any value the issue sets for the implementer takes precedence. `--no-parent` makes the new workspace top-level, rather than a child of yours that the cleanup rules may remove first. Tell the owner the workspace and branch the result names. Without the owner's go-ahead, give them the command instead of running it.
+`<N>` is the issue number and `<topic>` a few words joined by hyphens, for example `12-export-csv`, `feat/12-export-csv` and `Implementer: #12 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`, or from `result.launch.worktreeId` if that's missing. The agent id, model and effort are the implementer's in the Roles section, and `orca agent installed` lists the ids. Any value the issue sets for the implementer takes precedence. `--no-parent` makes the new workspace top-level, rather than a child of yours that the cleanup rules may remove first. Then tell the owner `Filed #<N> and started its implementer in <workspace> on <branch>. Nothing from you.`, with the workspace and branch the result names. On "approve, hold", give the owner the issue number and these commands instead of running them.
 
 Stay out of the implementation and the review, because their independence depends on it. Don't write production code or work on the change's branch; it belongs to the implementer. If you find yourself editing source, stop.
