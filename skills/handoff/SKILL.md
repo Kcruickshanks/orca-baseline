@@ -85,7 +85,14 @@ Save the prompt's text below the `---` line to a file with your file tool, as UT
     --prompt "$(cat <prompt-file>)" --json
   ```
 
-Record each start on its issue, because Orca workspaces are per machine and a comment is the only record every machine sees. Just before the launch, comment `Starting <role> for <pick>.` with the starter prompt or a link to it, on the issue, or on the tracking issue for an unfiled item. `<pick>` is `#<N>`, or `#<N> item <k>` for an unfiled item. Once Orca confirms the launch, comment `Started <role> for <pick> in <workspace> on <branch>.` If the launch fails or Orca can't confirm it, comment the error instead. An implementer ranking the next issues skips a pick that already has a `Starting` comment for the role it would start.
+Record each start on its issue, because Orca workspaces are per machine and a comment is the only record every machine sees. A coordinator who will write a new issue has no issue yet, so skip the record then. Otherwise, on the issue, or on the tracking issue for an unfiled item:
+
+- Just before the launch, comment `Starting <role> for <pick> from <your workspace>.`, with the starter prompt or a link to it. `<pick>` is `#<N>`, or `#<N> item <k>` for an unfiled item. Your workspace's display name says whose start it is.
+- Read the comments again. If an earlier `Starting` comment for the same pick and role is there, it owns the start: delete yours with `gh api -X DELETE "repos/{owner}/{repo}/issues/comments/<id>"`, using the id at the end of your comment's link, and don't launch.
+- Once Orca confirms the launch, comment `Started <role> for <pick> in <workspace> on <branch>.`
+- If Orca rejects the launch and nothing started, delete your `Starting` comment, so the pick can be chosen again, and report the error. If Orca can't confirm either way, keep the comment, add the error under it, and report the start as unconfirmed.
+
+A `Starting` comment that's still there marks the pick as started. A ranking of next issues leaves out a pick with one for an implementer, and a pick that needs scoping if it has one for a coordinator.
 
 If the owner said hold, give them the command instead of running it, and report Next as "on hold". The starter prompt stays in the task-state comment either way.
 
