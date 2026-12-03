@@ -61,6 +61,12 @@ Then move the workspace to review: `orca worktree set --worktree <id> --workspac
 
 ## 6. Dispatch the review
 
+Before every dispatch, the first review and each re-review (step 7), run a self-check and record it in the request's Self-check field. On a re-review, it covers what the fixes add or alter.
+
+- **Observable outcomes.** For each behavioural assumption the change adds or alters, show one observable outcome, not only that a command ran. For example: an argument recorder for how a shell passes quoting or non-ASCII text, a disposable target for what a command does when its object is already gone, or the installed handler with a fake for a partial failure. Name the shell and its version wherever they change the outcome.
+- **Restatements.** Check each consumer, sibling rule and template that restates or depends on what changed, and say what each one now does. Give the places and what they do, not the searches you ran.
+- **Gaps.** Anything you couldn't confirm goes under Known gaps. For a host you can't reach, step 4 applies: give the exact check still needed there.
+
 Fill in this request and post it on the pull request. Then start the reviewer that the Roles section names as a supervised Orca worker in a workspace of its own, and give it only the request. It reads everything else itself, which keeps the review independent. Save the request to a file, under a first line that reads `Run the reviewer skill on this review request.`, and run:
 
 ```sh
@@ -84,11 +90,14 @@ Hand the request to the owner instead only for a major reason:
 ## Review request
 - Change: <pull request link, or repo path and branch if uncommitted>
 - Base: <revision, or "empty" for a new repo>   Candidate: <revision, or "working tree">
+- Previous candidate: <re-reviews only: the Candidate of the request that the last verdict answered>
 - Contract: <issue link, or the acceptance criteria if there is no issue>
 - Verification: <commands, and which ones you ran on which host>
-- Known gaps: <checks still needed on other hosts, anything deliberately left out>
+- Self-check: <each changed behavioural assumption with the outcome you observed, and each place that restates or depends on what changed, with what it now does; on a re-review, you may point to the responses in Review history instead of repeating them>
+- Known gaps: <checks still needed on other hosts, anything the self-check couldn't confirm, anything deliberately left out>
+- Changed outside Git: <re-reviews only: acceptance material that changed since the last pass and that a commit comparison can't show, such as an example or walkthrough in the pull request body, or a clarification on the issue; or "none">
 - Report to: <the pull request, and whoever dispatched the review>
-- Review history: <"first review", or "re-review N of M" with the previous verdict or a link to it, and each earlier blocking finding with your triage line (step 7) and your response: how you fixed it, or the evidence for leaving it>
+- Review history: <"first review", or "re-review N of M" with the previous verdict or a link to it, and each earlier blocking finding with your triage line (step 7) and your response: how you fixed it, or the evidence for leaving it. Give each fix since the last pass its regression example: the failing condition, and the result you observed at the new candidate, from a focused test if one exists, otherwise a one-off probe. Also give your response to each non-blocking suggestion that changed files>
 ```
 
 Don't merge until the owner says so. The owner reviews the change once it has passed review and decides the merge; step 8 covers what to do when told to merge.
@@ -104,7 +113,7 @@ Triage each blocking finding before you fix anything. Write one line per finding
 
 Fix what you marked to fix, and say how in your response. Minor suggestions are optional. Then:
 
-- **If you fixed anything**, push the fixes, then dispatch a re-review with the same template and command, in a new worker named for its pass, such as `--name review-pr-<N>-pass2 --display-name "Reviewer: PR #<N> pass 2"`. Fill in Review history so the new reviewer has the earlier findings, your triage of each one with its evidence, and the pass count. The re-reviewer settles your triage of each finding you didn't fix. Don't send the re-review to the earlier worker, which would reuse its session.
+- **If you fixed anything**, push the fixes and run the self-check (step 6) on them, then dispatch a re-review with the same template and command, in a new worker named for its pass, such as `--name review-pr-<N>-pass2 --display-name "Reviewer: PR #<N> pass 2"`. Fill in Previous candidate and Changed outside Git, and fill in Review history so the new reviewer has the earlier findings, your triage of each one with its evidence, each fix's regression example, and the pass count. The re-reviewer settles your triage of each finding you didn't fix. Don't send the re-review to the earlier worker, which would reuse its session.
 - **If you fixed nothing**, because you triaged every blocking finding away, don't dispatch a re-review. Take the triage, with its evidence, to the owner.
 
 Don't argue a point back and forth with the reviewer. If you disagree with a blocking finding for a reason other than scope or reachability, a re-reviewer keeps one you triaged, or a finding questions the acceptance criteria themselves, stop and take it to the owner with your evidence; the owner settles it.
