@@ -63,6 +63,7 @@ Use this format:
 
 ```text
 Verdict: APPROVE | CHANGES REQUESTED
+Summary: <one sentence: the main reason for the verdict>
 Host: <where you ran checks>
 Checked: one line per criterion, with the evidence
 Blocking findings: numbered; file:line, the criterion it breaks, why, its preconditions, whether the supported setup reaches them (yes, no or unsure) with the evidence, any exception that applies, and a suggested direction

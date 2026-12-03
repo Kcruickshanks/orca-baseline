@@ -5,7 +5,7 @@ description: Use when a session ends or changes goal, to save its state and writ
 
 # Handoff
 
-You close out a session so the next one can start cold. Everything it needs goes where it will look: the issue, the pull request, the project's AGENTS.md, and agent memory where the tool has it. Then you write the prompt that starts it, and start it once the owner agrees. Run this when the owner asks for it, or accepts your offer of it at the end of a session or before a new goal. Making the offer isn't enough, and neither is a request to move to another task; wait for the owner's answer.
+You close out a session so the next one can start cold. Everything it needs goes where it will look: the issue, the pull request, the project's AGENTS.md, and agent memory where the tool has it. Then you write the prompt that starts it, and start it. Run this when the owner asks for it, or accepts your offer of it at the end of a session or before a new goal. Making the offer isn't enough, and neither is a request to move to another task; wait for the owner's answer. Asking for the handoff or accepting it is also the go-ahead to start the next session, unless the owner says hold, so an offer names both: "Should I hand off and start the next session?"
 
 ## Why it works this way
 
@@ -24,11 +24,11 @@ Rebuild it from the record as well as from memory, because early parts of a long
 ## 2. Save each item where its next reader will look
 
 - **Task state** (what's done, open questions, next steps): a comment on the issue or pull request, with `gh issue comment <N> --body-file <file>` or `gh pr comment <N> --body-file <file>`. If the work has no issue or pull request yet, ask the owner whether to open an issue for it.
-- **Durable project rules** (how the project works from now on): AGENTS.md, or the decision log it names, through a branch and pull request, once the owner agrees. Add the rule to your own open pull request if it belongs there. Record it as an owner to-do instead if you're a coordinator or reviewer, since those roles don't write changes, or if writing it would mean using another session's branch.
+- **Durable project rules** (how the project works from now on): AGENTS.md, or the decision log it names, through a branch and pull request. Don't ask first: the owner approves the rule when they decide the merge. Add the rule to your own open pull request if it belongs there and the pull request isn't under review yet. File it as an issue instead once your pull request is under review, if you're a coordinator or reviewer, since those roles don't write changes, or if writing it would mean using another session's branch.
 - **Owner to-dos**: in an issue, where the owner picks work.
 - **Agent memory**, if your tool has it: what you learned about how the owner likes to work. Task state belongs on the issue and project rules in AGENTS.md, because the next session may run in another tool or on another machine.
 
-Don't start a new document for the handoff. Ask the owner before adding Markdown files.
+Don't start a new document for the handoff.
 
 ## 3. Write the starter prompt
 
@@ -51,11 +51,18 @@ Add the prompt to the task-state comment as well, so it isn't only in the chat.
 
 ## 4. Confirm nothing lives only in the chat
 
-Go through the summary from step 1 item by item. Each one is now in a comment, a pull request, an issue or agent memory, or the owner has said it needn't be kept. Tell the owner where each item went, with links, and end with the starter prompt.
+Go through the summary from step 1 item by item. Each one is now in a comment, a pull request, an issue or agent memory, or the owner has said it needn't be kept. Once step 5 has run, tell the owner in this shape. It's the whole message:
+
+```text
+Saved: <item> → <link>   (one line each)
+Next: <role> for #<n>, started in <workspace>   (or "on hold", or "nothing")
+Starter prompt: <link to the task-state comment>
+Nothing from you.   (or the ask)
+```
 
 ## 5. Start the next session
 
-Ask the owner whether to start the next session now. Once they agree, start it in Orca with the agent id, model and effort from the starter prompt's `Start:` line; `orca agent installed` lists the ids.
+Start the next session now, unless the owner said hold: asking for the handoff or accepting it is the go-ahead, so don't ask again. Start it in Orca with the agent id, model and effort from the starter prompt's `Start:` line; `orca agent installed` lists the ids.
 
 Save the prompt's text below the `---` line to a file with your file tool, as UTF-8, and pass the file's contents as `--prompt`. Never paste the prompt into the command: inside double quotes, the shell runs whatever is in backticks and expands `$`, so the role name in backticks would be lost or run as a command. The commands below read the file in a POSIX shell. In PowerShell, use `--prompt (Get-Content -Raw -Encoding UTF8 -LiteralPath <prompt-file>)` instead; without `-Encoding UTF8`, Windows PowerShell 5.1 misreads non-ASCII characters. It also drops double quotes inside a program's arguments, so leave them out of the prompt.
 
@@ -78,6 +85,15 @@ Save the prompt's text below the `---` line to a file with your file tool, as UT
     --prompt "$(cat <prompt-file>)" --json
   ```
 
-Tell the owner where the new session started. Without their go-ahead, give them the command instead of running it. The starter prompt stays in the task-state comment either way.
+Record each start in a new workspace on GitHub, because Orca workspaces are per machine and a comment is the only record every machine sees. Continuing the same work in an existing workspace adds no record, because the first start's record still covers it. The record goes on the pick's issue, or on its tracking issue for an unfiled item. Skip it only when there's neither, such as for a coordinator who will write an issue for a standalone idea. To record a start:
+
+- Just before the launch, comment `Starting <role> for <pick> from <your workspace>.`, with the starter prompt or a link to it. `<pick>` is `#<N>`, or `#<N> item <k>` for an unfiled item. Your workspace's display name says whose start it is.
+- Read the comments again. If an earlier `Starting` comment for the same pick and role is there, it owns the start: delete yours with `gh api -X DELETE "repos/{owner}/{repo}/issues/comments/<id>"`, using the id at the end of your comment's link, and don't launch.
+- Once Orca confirms the launch, comment `Started <role> for <pick> in <workspace> on <branch>.`
+- If Orca rejects the launch and nothing started, delete your `Starting` comment, so the pick can be chosen again, and report the error. If Orca can't confirm either way, keep the comment, add the error under it, and report the start as unconfirmed.
+
+A `Starting` comment that's still there marks the pick it names as started, and only that pick: one for `#18 item 5` doesn't mark item 6. A ranking of next issues leaves out a pick with one for an implementer, and a pick that needs scoping if it has one for a coordinator. It lists each pick it leaves out, so a record whose session has ended can't hide work.
+
+If the owner said hold, give them the command instead of running it, and report Next as "on hold". The starter prompt stays in the task-state comment either way.
 
 The next goal starts in a fresh session unless the owner decides otherwise.
