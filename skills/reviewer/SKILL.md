@@ -22,6 +22,8 @@ The writer is too close to the work to see everything. An independent reviewer c
 
 ## 2. Read the whole diff
 
+On a re-review, read the delta that the Re-reviews section describes instead of the whole diff.
+
 Use `gh pr diff <N>` or `git diff <base>...<candidate>`. For an uncommitted working tree, `git diff <base>` shows changes to tracked files only, so also list new files with `git status --short` and read the ones that belong to the change, without staging anything. For a new repo, read every file. Check, in this order:
 
 - **Acceptance criteria**: the diff meets each one, rather than only claiming to.
@@ -40,6 +42,8 @@ git switch --detach <candidate>
 ```
 
 Verify an uncommitted candidate in place, without modifying it. Run the verification the project requires for this kind of change; AGENTS.md may require some checks only for certain changes. Where the issue names a boundary or cutoff, confirm the behavior on each side of it. Record which host you used, which optional checks you skipped, and any required check you couldn't run.
+
+On a re-review, check out the candidate and record the same way, but run the verification that the Re-reviews section requires rather than every check again.
 
 ## 4. Check that each finding can happen
 
@@ -68,6 +72,8 @@ Checks still needed: exact commands for hosts you couldn't use
 New issues for the owner: re-reviews only; unrelated defects noticed for the first time
 ```
 
+On a re-review, fill in Checked as the Re-reviews section says instead of one line per criterion.
+
 APPROVE means every criterion is met and the required verification passed. A finding is blocking only if it breaks a criterion or is a real correctness or data-safety problem, and step 4 keeps it blocking. Findings listed under "Outside the supported setup" don't prevent an APPROVE.
 
 Deliver the report to each place the request names:
@@ -85,6 +91,18 @@ Send findings back to the writer, through the owner or coordinator if you have n
 ## Re-reviews
 
 On a re-review, check that each earlier blocking finding is fixed and that the fixes broke nothing else. Only two things can block: an earlier finding that is still open, or a problem the fixes introduced, which goes through step 4 like any other finding. Don't reopen points you accepted or add new preferences. If you notice an unrelated defect you missed before, list it under "New issues for the owner" rather than as blocking; the owner decides whether it belongs in this change or a follow-up issue.
+
+A re-review checks what changed since the last reviewed candidate and carries the rest forward. In place of step 2's full read, step 3's full verification and step 5's line per criterion, work through the following. Pass 1 always gets the full review.
+
+- **Confirm the starting point.** The request's Previous candidate should match the Candidate of the request that the last verdict answered, be an ancestor of the new candidate (`git merge-base --is-ancestor <previous candidate> <candidate>` succeeds), and share its base. If any of that fails, or there's no comparable reviewed snapshot, as after a review of a working tree, say why. Then judge afresh each criterion whose earlier evidence you can't tie to the new candidate. A current failure you demonstrate there can block. Triage settled in an earlier pass stays settled, and an earlier defect you can show is unrelated to the fixes still goes under "New issues for the owner".
+- **Read the delta.** Read `git diff <previous candidate>..<candidate>` and each item under "Changed outside Git" in the request. Confirm that the delta holds only fixes and the responses the review history declares. Review anything else in it as you would in pass 1; a problem there counts as one the fixes introduced.
+- **Exercise each fix for an open blocker.** Run its regression example yourself, and follow the fix's effects into whatever consumes what it changed. Settle each triaged finding the implementer didn't fix under the triage rules below. A finding an earlier pass found resolved carries forward, unless this delta changes its evidence.
+- **Check every other place that restates or depends on what the fixes changed**, whether or not the delta touches it: sibling rules, templates, examples, docs and callers.
+- **Re-check the criteria whose evidence the delta touched.** Carry the rest forward with one grouped citation that names the pass and commit. Carry forward only affirmative evidence: a gap an earlier pass recorded stays listed, and a criterion the last verdict left unassessed gets checked now.
+- **Verification.** Run the project's required verification on the new candidate, and any check the project or the issue requires on every candidate. Rerun other checks the issue names only if the delta touches what they test. This is the verification a re-review requires.
+- **Report.** Use step 5's format. Under Checked, give each re-checked criterion, each piece of changed evidence and each outstanding gap a line of its own, then the grouped carry-forward citation. List open findings individually, as usual.
+- **Widening.** When the fixes are broad, you may review the full candidate within the same pass; say why. With a confirmed starting point, the blocking rules above still decide what can block.
+- **Unconfirmed tool behaviour.** If a criterion rests on a tool-behaviour assumption that the request lists as unconfirmed, get your own evidence before you approve, for example by reading the tool's source. Checks on another host stay under "Checks still needed".
 
 The review history may record the implementer's triage of an earlier finding it didn't fix: outside the supported setup, or outside the issue's scope, with its evidence. Settle each one:
 
