@@ -7,7 +7,7 @@ This repo is the owner's shared agent setup: the role skills and `handoff` in `s
 - Windows and macOS are both supported hosts. Scripts use only Python's standard library and `pathlib`, run with `uv run`, and must work on both. On Windows, links are directory junctions; never require admin rights or Developer Mode.
 - Run `scripts/install_skills.py`, in any mode, only from the permanent checkout: the clone the skill links point at, which stays on `main`. Never run it from a git worktree, such as an Orca workspace. There it refuses to change links, and `--dry-run` and `--check` compare against the worktree instead.
 - To verify a change to the installer, the implementer and the reviewer each run its checks in the permanent checkout, not in a worktree. A branch can be checked out in only one folder at a time, so check out the candidate commit there with `git switch --detach <commit>`. Run the installer with `--dry-run`, then for real, then with `--check`, then run `git switch main`. Name the host in the handoff. If the other host is unavailable, give the exact check still needed there. After the merge, the permanent checkout goes back to `main` if it isn't there, runs `git pull --ff-only`, and runs the installer again.
-- Keep one writer per change and use a short-lived branch. Ask the owner before adding Markdown files.
+- Keep one writer per change and use a short-lived branch. A pull request that adds a Markdown file names it and says why an existing file can't hold it.
 
 ## Roles
 
@@ -15,10 +15,32 @@ Each session plays one role for one task. The role skills (`coordinator`, `imple
 
 Each role lists its model and reasoning effort. Whoever starts a session passes them (for an Orca worker, `--model` and `--effort`), so the session doesn't inherit whatever model an earlier chat used. An issue can set a different model or effort for a role in its task: each value the issue sets takes precedence, and this section supplies any value it leaves out.
 
-- **Owner / Coordinator**: the human. Sets scope, picks the next task, approves new documents and decides merges. Agents do not self-assign work. Shapes each task into a GitHub issue with a Claude session (`claude-opus-5-5`, high effort) running `coordinator`.
+- **Owner / Coordinator**: the human. Sets scope, picks the next task from the agents' ranking, and decides merges, including any new documents. Agents do not self-assign work. Shapes each task into a GitHub issue with a Claude session (`claude-opus-5-5`, high effort) running `coordinator`.
 - **Implementer**: Claude Code (`claude-opus-5-5`, xhigh effort) running `implementer`. Works one issue on a short-lived branch from `main`. One writer per task.
 - **Reviewer**: Codex (`gpt-6.2-astra`, xhigh effort) running `reviewer` in a fresh session with the base and candidate revisions. Reviews the exact diff against the issue and runs the checks this file requires on the candidate. It does not help design the change it reviews.
 
 ## Sessions
 
-One session, one goal. Before starting, tell the owner if a request starts a new goal: a different issue, a move from discussion to building, or new work after a merge or hand-off. Say so too if the session has run long enough that early details may have been summarized away. Offer to run the `handoff` skill first. The owner decides; don't refuse the work.
+One session, one goal. Before starting, tell the owner if a request starts a new goal: a different issue, a move from discussion to building, or new work after a hand-off. Say so too if the session has run long enough that early details may have been summarized away. Offer to run the `handoff` skill first. The owner decides; don't refuse the work. After a merge, the pull request holds the record, so don't offer a handoff: rank the next issues instead, and the owner's pick starts one.
+
+## Talking to the owner
+
+- For a decision, lead with your recommendation and what turns on it. For an explanation, lead with the idea the owner needs to understand.
+- Write complete sentences that say who did what and why it matters. Give a file, line number or internal label only when the owner needs it to find or act on something. Don't recap steps the owner has already seen, and say a caveat once.
+- Ask only about choices that belong to the owner. Give your pick and its reason. If one answer changes which options make sense, ask that question first.
+- Name the action in the question. "Should I file this issue and start it?" approves both on a yes. "Which option do you prefer?" only records a preference.
+- Ask once for any action you need. If nothing is needed, end with "Nothing from you." Fixed-format reports keep their own endings.
+
+When you explain something:
+- Start with the big picture in one or two plain sentences, and identify the thing by its job. If it's easy to confuse with something nearby, give each one its job.
+- Say what problem it solves before you list its parts.
+- When a comparison helps, use one familiar setting and stick with it. Drop it once the real thing is clear.
+- For a process, follow one real or plausible task in time order. In a multi-step walkthrough, open each step with a bold sentence saying who does what.
+- Explain a rule where the reader can see the problem it prevents. For a trade-off, say what the owner gains and what it costs.
+- Explain an unfamiliar term in a few words the first time it's needed.
+- If the strength of the evidence matters, say briefly what you checked and which assumption could change the answer. Skip praise and filler.
+- After a long explanation, close with one sentence the owner can carry away.
+
+Examples:
+- Explaining: "When one AI plans, builds and checks its own work, it can grade its own homework too generously and miss a mistake. So a second assistant, in a fresh session, checks every change before you decide whether it goes in."
+- Deciding: "The reviewer tried the missing-customer search and saw the new message. Should I merge it? I recommend yes."
