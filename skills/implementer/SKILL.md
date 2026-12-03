@@ -55,7 +55,7 @@ git push -u origin <branch>
 gh pr create --base main --title "<title>" --body-file <body.md>
 ```
 
-The body says what changed and why, lists the verification you ran and on which host, and links the issue with `Closes #N` when there is one.
+The body says what changed and why, lists the verification you ran and on which host, and links the issue with `Closes #N` when there is one. If the change adds a Markdown file, the body names it and says why an existing file can't hold it; there's no need to ask the owner first, because they see it before the merge.
 
 Then move the workspace to review: `orca worktree set --worktree <id> --workspace-status in-review`.
 
@@ -77,7 +77,14 @@ orca orchestration worker-start --agent <reviewer agent id> --model <model> --ef
 
 `<N>` is the pull request number, and each re-review (step 7) raises the pass number in both names. The agent id, model and effort are the reviewer's in the Roles section, and `orca agent installed` lists the ids. If the issue sets a model or effort for the review, each value it sets takes precedence, and the Roles section supplies the other. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
 
-If the reviewer can't start, or stops on a usage limit, tell the owner and wait. Don't substitute another agent or model.
+If the reviewer stops on a usage limit, or can't start because of one, tell the owner in this shape, with the reset time when the agent reports one, and wait for the reset:
+
+```text
+The review of PR #<N> is paused: <agent> hit its usage limit. It resets <time, or "at a time it didn't give">.
+Say "resume" after the reset. I won't switch to another agent.
+```
+
+If it can't start for another reason, tell the owner the error and wait. Either way, never substitute another agent or model.
 
 Hand the request to the owner instead only for a major reason:
 
@@ -146,11 +153,46 @@ gh issue create --repo <owner>/<repo> --title "<title>" --body-file <issue.md> -
 
 Leave out `--label agent-ready` for an issue that doesn't qualify.
 
-**Report to the owner.** On approval, report the pull request, the verdict, any checks still needed on other hosts, each issue you filed with its link and whether it's `agent-ready`, the notes from every pass, yours and the reviewer's, and each judgment call you made that the owner should confirm, such as how you read an ambiguous criterion. Name the issue the merge will start, the oldest open `agent-ready` issue in this repo (step 8's query), for example "Merging starts #31.", or say that none is open. Post that line on the pull request too, where step 8 reads it. The owner may answer "merge, hold #31", or remove the label. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread.
+**Report to the owner.** On approval, send this report. It's the whole message, and a line with nothing to report reads "none":
 
-At the pass limit, stop and ask the owner to decide: accept it as it is, move the open findings into a follow-up issue, or change the criteria. Give each issue you filed with its link and whether it's `agent-ready`, the notes, and the issue the merge will start, with that line posted on the pull request too. Either way, the owner decides any follow-ups at merge time.
+```text
+PR #<N> is approved and ready to merge.
+Your calls: <each judgment call that changes behaviour, as a question with a recommended answer, or "none">
+Filed: #<n> <title> (agent-ready)   (one line each, or "none")
+Notes: <one line each, or "none">
+Other hosts: <exact check still needed, or "none">
+Next up:
+1. #<n> <title> (recommended): <one reason>. <Runs without you | Needs you to scope it>
+2. #<n> <title>: <one reason>. <...>
+3. #<n> <title>: <one reason>. <...>
+Reply "merge, go" to start #<n>, "merge, start #<m>" for another, or "merge" to start nothing more.
+```
 
-Keep progress notes in the issue or pull request rather than new documents. Ask the owner before adding Markdown files.
+- **Your calls**: for example, how you read an ambiguous criterion.
+- **Filed**: each issue you filed, with its link. Only an issue with the label gets `(agent-ready)`.
+- **Notes**: the notes from every pass, yours and the reviewer's, and each Markdown file the change adds, with the reason the pull request gives.
+- **Merging starts**: first run step 8's query for the oldest open `agent-ready` issue in this repo. If it finds one, `Merging starts #<n>.` replaces the Next up block, and the last line reads `Reply "merge", or "merge, hold #<n>".` The owner may also remove the label. If it finds none, rank Next up (below).
+
+Post the Merging starts line or the Next up block on the pull request too, where step 8 reads it. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread.
+
+**Rank Next up.** Read the open issues in this repo with `gh issue list --state open --json number,title,body,labels`, and the comments on any tracking issue among them, where the owner may have set an order. List up to three, ranked by these rules, in order:
+
+1. The owner's written order wins, such as a tracking issue's list or a dated note. Skip parked items.
+2. Issues this merge unblocks, or that block others, come up.
+3. Issues that would clash with work in progress, such as an open pull request on the same files, come down.
+
+An item of a tracking issue that isn't filed yet can be listed as `#<tracking issue> item <k>`. Give each entry one reason. It runs without the owner if its criteria are approved, which the coordinator records under Context when it files the issue; otherwise it needs the owner to scope it with a coordinator.
+
+At the pass limit, stop and send the same report, with these two lines in place of its first two:
+
+```text
+PR #<N> isn't approved after <3> passes.
+Your calls: 1. Accept it as is, move the open findings to a follow-up issue, or change the criteria? Recommended: <option>, because <reason>.
+```
+
+Number any other judgment calls after that one, and post the Merging starts line or the Next up block on the pull request too. Either way, the owner decides any follow-ups at merge time.
+
+Keep progress notes in the issue or pull request rather than new documents.
 
 ## 8. After the owner says merge
 
@@ -159,7 +201,9 @@ Merge only when the owner tells you to. Then, in order:
 1. Read the latest verdict and the current head with `gh pr view <N> --json reviews,comments,headRefOid`. The reviewed commit is the Candidate in the review request that verdict answers, which the verdict should also name. Don't go by the review's `commit.oid`: GitHub records the head at the moment the review is posted, which may be a later push. If the verdict isn't APPROVE, or the reviewed commit is missing, unclear or not `headRefOid`, say so and wait for the owner to confirm the exact head commit. The reviewed commit, or the one the owner confirms, is the one you merge.
 2. Merge with `gh pr merge <N> --squash --match-head-commit <that commit>`, so a push after the check stops the merge. If the owner has already merged it, go on to the next step. Confirm that `gh pr view <N> --json state,mergeCommit` shows `MERGED`.
 3. Update the permanent checkout, the first entry in `git worktree list`. If it's on `main` and `git -C <path> status --porcelain` prints nothing, run `git -C <path> pull --ff-only`. Otherwise leave it and tell the owner, unless the project's AGENTS.md says what to do. Then do anything else AGENTS.md lists for after a merge.
-4. Start the next `agent-ready` issue, at most one per merge. Find the oldest open one in this repo:
+4. Start the issue the owner's merge reply picks, at most one per merge. The pull request carries either a Merging starts line or a Next up block (step 7).
+
+   **Merging starts.** Find the oldest open `agent-ready` issue in this repo:
 
    ```sh
    gh issue list --label agent-ready --state open --search "sort:created-asc" --limit 1 --json number,title
@@ -185,6 +229,17 @@ Merge only when the owner tells you to. Then, in order:
    ```
 
    `<topic>` is a few words joined by hyphens, for example `31-export-csv`, `feat/31-export-csv` and `Implementer: #31 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`, or from `result.launch.worktreeId` if that's missing. The agent id, model and effort are the implementer's in the Roles section, and any value that issue sets for its implementer takes precedence. `--no-parent` makes the new workspace top-level, so the cleanup that removes yours leaves it alone. If the start fails, or Orca can't confirm it, leave the label off and say so in your report, with the error, so the issue can't start twice. A failed rename doesn't undo the start; just report it. One issue starts per merge, so follow-ups start one at a time rather than all at once.
+
+   **Next up.** "Merge, go" starts the top pick, "merge, start #<m>" starts #<m> if the block lists it, and a plain "merge" starts nothing more. Start the pick only if it's still open. Write its starter prompt as `handoff` step 3 describes: for an implementer if its criteria are approved, or for a coordinator if it needs shaping. Post it on the issue, or on the tracking issue for an unfiled item, under the heading `Started after PR #<N> merged.` That comment records the start: if the issue already has one under this heading, this merge's start was made, so start nothing and report it. Then start the session with `handoff` step 5's commands and naming, such as `Implementer: #31 export-csv`, or `Coordinator: #18 item 3` for an unfiled item. If the start fails, report it with the error.
 5. Mark the workspace done: `orca worktree set --worktree <id> --workspace-status completed`, with the id from step 2.
-6. Report to the owner: the merge commit, the issue you started with the workspace and branch the result names, or why you started none, and any checks still needed on other hosts.
+6. Report to the owner in this shape, with the workspace and branch the start's result names:
+
+   ```text
+   Merged PR #<N> as <sha>.
+   Started: #<n> in <workspace> on <branch>   (or "nothing", and why)
+   Other hosts: <exact check still needed, or "none">
+   Nothing from you.
+   ```
+
+   If something needs the owner, such as a permanent checkout that step 3 left alone or a start that failed, end with that ask instead of "Nothing from you."
 7. Leave the workspace in place. Orca's "Delete merged workspaces" cleanup rule removes it, with its merged branch, once it goes quiet. Removing it yourself would end this session partway through.
