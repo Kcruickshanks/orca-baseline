@@ -1,0 +1,354 @@
+"""Tests for the reviewer skill's scripts: collect.py and deliver.py.
+
+Run from the repo root:
+
+    uv run --no-project python -m unittest discover -s tests -v
+
+They build throwaway Git repos and use a fake `gh` (tests/fake_gh.py), so they
+need Git but no network. The PR #29 check uses commits from this repo's own
+history and is skipped where they're missing.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "skills" / "reviewer" / "scripts"
+COLLECT = SCRIPTS / "collect.py"
+DELIVER = SCRIPTS / "deliver.py"
+FAKE_GH = Path(__file__).resolve().parent / "fake_gh.py"
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "pr29-pass2"
+
+PR29_BASE = "aa846088bd2fb9eb8acb69da91653c99f1d1618b"
+PR29_PREVIOUS = "2ab5ea71bc673d3feb0420ce6c9f4080c1bab54e"
+PR29_CANDIDATE = "811793e9524c987058705c9b1248f671ca15d47d"
+PR29_VERDICT = "https://github.com/Kcruickshanks/orca-baseline/pull/29#pullrequestreview-6173686335"
+
+
+def git(repo: Path, *args: str) -> str:
+    out = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", check=True
+    )
+    return out.stdout.strip()
+
+
+def run_script(script: Path, *args: str, env: dict | None = None, timeout: int = 60):
+    full_env = dict(os.environ)
+    full_env.update(env or {})
+    return subprocess.run(
+        [sys.executable, str(script), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=full_env,
+        timeout=timeout,
+    )
+
+
+class TempRepo:
+    """A throwaway Git repo with an origin URL, so refs like 29 resolve to owner/repo#29."""
+
+    def __init__(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="reviewer-test-"))
+        git(self.dir, "init", "-q", "-b", "main")
+        git(self.dir, "config", "user.name", "Test")
+        git(self.dir, "config", "user.email", "test@example.com")
+        git(self.dir, "config", "core.autocrlf", "false")
+        git(self.dir, "remote", "add", "origin", "https://github.com/acme/widgets.git")
+
+    def commit(self, files: dict[str, str], message: str) -> str:
+        for name, text in files.items():
+            path = self.dir / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+        git(self.dir, "add", "-A")
+        git(self.dir, "commit", "-q", "-m", message)
+        return git(self.dir, "rev-parse", "HEAD")
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+SKILL_V1 = textwrap.dedent(
+    """\
+    # Example skill
+
+    ## 1. File the issue
+
+    Write the issue under the usual headings.
+    The filing note says the implementer filed it.
+    Give it the `ready` label only if it is small.
+
+    ## 2. Rank the next issue
+
+    Skip a pick with a Starting comment.
+    List up to three picks.
+
+    ## 3. Merge
+
+    Merge when the owner says so.
+    """
+)
+SKILL_V2 = SKILL_V1.replace(
+    "Skip a pick with a Starting comment.", "Skip a pick with a Starting comment for the role it would start."
+)
+SKILL_V3 = SKILL_V2.replace("Merge when the owner says so.", "Merge only when the owner says so.")
+
+
+class CollectDiffTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.repo = TempRepo()
+        self.base = self.repo.commit({"SKILL.md": SKILL_V1, "notes.txt": "a\n"}, "base")
+        self.previous = self.repo.commit({"SKILL.md": SKILL_V2}, "first candidate")
+        self.candidate = self.repo.commit({"SKILL.md": SKILL_V3}, "fix")
+        self.out = self.repo.dir.parent / f"{self.repo.dir.name}-packet.md"
+
+    def tearDown(self) -> None:
+        self.repo.cleanup()
+        for p in (self.out, self.out.with_suffix(".md.diff"), self.out.with_suffix(".md.U3.diff")):
+            if p.exists():
+                p.unlink()
+
+    def collect(self, *extra: str):
+        return run_script(
+            COLLECT, "--repo", str(self.repo.dir), "--base", self.base, "--candidate", self.candidate,
+            "--out", str(self.out), *extra,
+        )
+
+    def test_pass1_shows_each_hunk_with_its_whole_markdown_section(self):
+        r = self.collect()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Pass 1", r.stdout)
+        # The change is in section 2; the whole section shows, and section 1 doesn't.
+        self.assertIn("List up to three picks.", r.stdout)
+        self.assertNotIn("The filing note says the implementer filed it.", r.stdout)
+        self.assertEqual(self.out.read_text(encoding="utf-8"), r.stdout)
+
+    def test_rereview_confirms_the_starting_point_and_shows_the_delta(self):
+        r = self.collect("--previous", self.previous, "--since", "2026-01-01T00:00:00Z")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Re-review", r.stdout)
+        self.assertIn("Starting point confirmed", r.stdout)
+        self.assertIn(f"{self.previous[:7]}..{self.candidate[:7]}", r.stdout)
+        # Only the fix is in the delta, inside its whole section.
+        self.assertIn("+Merge only when the owner says so.", r.stdout)
+        self.assertNotIn("+Skip a pick with a Starting comment for the role", r.stdout)
+
+    def test_unconfirmed_starting_point_falls_back_to_the_full_diff(self):
+        git(self.repo.dir, "checkout", "-q", "-b", "other", self.base)
+        stray = self.repo.commit({"notes.txt": "b\n"}, "unrelated")
+        r = self.collect("--previous", stray, "--since", "2026-01-01T00:00:00Z")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Starting point not confirmed", r.stdout)
+        self.assertIn("is not an ancestor", r.stdout)
+        self.assertIn(f"{self.base[:7]}...{self.candidate[:7]}", r.stdout)
+        self.assertIn("+Skip a pick with a Starting comment for the role", r.stdout)
+
+    def test_a_large_diff_is_capped_with_an_index_and_saved_files(self):
+        big = {f"src/mod{i}.py": "".join(f"def f{j}():\n    return {j}\n\n" for j in range(40)) for i in range(6)}
+        self.base = self.repo.commit(big, "big base")
+        changed = {k: v.replace("return 7\n", "return 70\n").replace("return 31\n", "return 310\n") for k, v in big.items()}
+        self.candidate = self.repo.commit(changed, "big change")
+        r = self.collect("--max-diff-lines", "60")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("over the 60-line cap", r.stdout)
+        self.assertIn("src/mod0.py", r.stdout)  # the index names every file
+        self.assertIn("src/mod5.py", r.stdout)
+        full = self.out.with_suffix(".md.diff")
+        self.assertTrue(full.exists())
+        self.assertIn(str(full), r.stdout)
+        self.assertIn("+    return 310", full.read_text(encoding="utf-8"))
+
+    def test_python_hunks_show_the_whole_function(self):
+        code = "def a():\n    x = 1\n    y = 2\n    z = 3\n    w = 4\n    return x\n\n\ndef b():\n    return 2\n"
+        self.base = self.repo.commit({"app.py": code}, "code")
+        self.candidate = self.repo.commit({"app.py": code.replace("    return x\n", "    return x + y\n")}, "edit")
+        r = self.collect()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # The function's first lines are beyond -U3's three lines of context.
+        self.assertIn(" def a():", r.stdout)
+        self.assertIn("     x = 1", r.stdout)
+
+
+class CollectRecordTests(unittest.TestCase):
+    """The record comes from gh JSON files here, as replays and tests supply it."""
+
+    def setUp(self) -> None:
+        self.repo = TempRepo()
+        self.base = self.repo.commit({"a.md": "# A\n\none\n"}, "base")
+        self.previous = self.repo.commit({"a.md": "# A\n\ntwo\n"}, "candidate 1")
+        self.candidate = self.repo.commit({"a.md": "# A\n\nthree\n"}, "candidate 2")
+        self.files = Path(tempfile.mkdtemp(prefix="reviewer-record-"))
+        pr = {
+            "title": "Widgets",
+            "body": "PR body text",
+            "url": "https://github.com/acme/widgets/pull/7",
+            "comments": [
+                {"author": {"login": "owner"}, "body": "Review request 1", "createdAt": "2026-01-01T10:00:00Z",
+                 "url": "https://github.com/acme/widgets/pull/7#issuecomment-1", "includesCreatedEdit": False},
+                {"author": {"login": "owner"}, "body": "Same second as the verdict", "createdAt": "2026-01-01T11:00:00Z",
+                 "url": "https://github.com/acme/widgets/pull/7#issuecomment-2", "includesCreatedEdit": False},
+                {"author": {"login": "owner"}, "body": "Owner decision after the verdict", "createdAt": "2026-01-01T12:00:00Z",
+                 "url": "https://github.com/acme/widgets/pull/7#issuecomment-3", "includesCreatedEdit": False},
+                {"author": {"login": "owner"}, "body": "Edited old note\nsecond line", "createdAt": "2026-01-01T09:00:00Z",
+                 "url": "https://github.com/acme/widgets/pull/7#issuecomment-4", "includesCreatedEdit": True},
+            ],
+            "reviews": [
+                {"author": {"login": "owner"}, "body": "Verdict: CHANGES REQUESTED\nF1 ...", "submittedAt": "2026-01-01T11:00:00Z",
+                 "id": "PRR_kwDOWDQ8xs8AAAABb_r6Pw", "commit": {"oid": self.previous}},
+            ],
+        }
+        issue = {"title": "Contract", "body": "## Acceptance criteria\n- [ ] works",
+                 "comments": [{"author": {"login": "owner"}, "body": "Old scope note", "createdAt": "2026-01-01T08:00:00Z",
+                               "url": "https://github.com/acme/widgets/issues/3#issuecomment-9"}]}
+        self.pr_file = self.files / "pr.json"
+        self.issue_file = self.files / "issue.json"
+        self.pr_file.write_text(json.dumps(pr), encoding="utf-8")
+        self.issue_file.write_text(json.dumps(issue), encoding="utf-8")
+        self.out = self.files / "packet.md"
+
+    def tearDown(self) -> None:
+        self.repo.cleanup()
+        shutil.rmtree(self.files, ignore_errors=True)
+
+    def collect(self, *extra: str):
+        return run_script(
+            COLLECT, "--repo", str(self.repo.dir), "--base", self.base, "--candidate", self.candidate,
+            "--pr", "7", "--issue", "3", "--record-pr", f"7={self.pr_file}", "--record-issue", f"3={self.issue_file}",
+            "--out", str(self.out), *extra,
+            env={"REVIEWER_GH": str(self.files / "no-such-gh")},  # any gh call would fail
+        )
+
+    def test_pass1_prints_the_full_record(self):
+        r = self.collect()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for text in ("PR body text", "Review request 1", "Owner decision after the verdict",
+                     "Verdict: CHANGES REQUESTED", "## Acceptance criteria", "Old scope note"):
+            self.assertIn(text, r.stdout)
+
+    def test_rereview_prints_only_what_came_after_the_verdict(self):
+        # The node id in the record decodes to review 6173686335.
+        r = self.collect("--previous", self.previous,
+                         "--verdict", "https://github.com/acme/widgets/pull/7#pullrequestreview-6173686335")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("2026-01-01T11:00:00Z", r.stdout)  # the verdict's time
+        self.assertIn("Verdict: CHANGES REQUESTED", r.stdout)  # the verdict itself
+        self.assertIn("Owner decision after the verdict", r.stdout)
+        self.assertIn("Same second as the verdict", r.stdout)  # same-second entries kept
+        self.assertNotIn("Review request 1", r.stdout)
+        self.assertNotIn("Old scope note", r.stdout)
+        self.assertIn("## Acceptance criteria", r.stdout)  # the contract always shows
+        # An earlier comment that was edited at some point is flagged, not reprinted.
+        self.assertIn("issuecomment-4", r.stdout)
+        self.assertNotIn("second line", r.stdout)
+
+    def test_an_unknown_verdict_link_says_how_to_continue(self):
+        r = self.collect("--previous", self.previous,
+                         "--verdict", "https://github.com/acme/widgets/pull/7#pullrequestreview-1")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--since", r.stderr)
+
+    def test_without_a_pull_request_it_needs_only_revisions(self):
+        r = run_script(COLLECT, "--repo", str(self.repo.dir), "--base", self.base, "--candidate", self.candidate,
+                       "--out", str(self.out), env={"REVIEWER_GH": str(self.files / "no-such-gh")})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("no pull request or issue named", r.stdout)
+        self.assertIn("+three", r.stdout)
+
+
+@unittest.skipUnless(
+    subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", PR29_CANDIDATE], capture_output=True).returncode == 0
+    and subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", PR29_PREVIOUS], capture_output=True).returncode == 0,
+    "PR #29's commits aren't in this clone",
+)
+class Pr29FixtureTests(unittest.TestCase):
+    def test_the_delta_includes_the_filing_rule_the_first_replay_missed(self):
+        out = Path(tempfile.mkdtemp(prefix="reviewer-pr29-")) / "packet.md"
+        try:
+            r = run_script(
+                COLLECT, "--repo", str(ROOT), "--base", PR29_BASE, "--candidate", PR29_CANDIDATE,
+                "--previous", PR29_PREVIOUS, "--verdict", PR29_VERDICT,
+                "--pr", "Kcruickshanks/orca-baseline#29", "--issue", "Kcruickshanks/orca-baseline#28",
+                "--record-pr", f"Kcruickshanks/orca-baseline#29={FIXTURES / 'pr-29.json'}",
+                "--record-issue", f"Kcruickshanks/orca-baseline#28={FIXTURES / 'issue-28.json'}",
+                "--out", str(out),
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Starting point confirmed", r.stdout)
+            # Line 137 of skills/implementer/SKILL.md at 811793e, outside every -U3 hunk.
+            self.assertIn("says the implementer filed it", r.stdout)
+            self.assertIn("2026-12-03T16:14:48Z", r.stdout)  # pass 1's verdict, found offline
+        finally:
+            shutil.rmtree(out.parent, ignore_errors=True)
+
+
+class DeliverTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="reviewer-deliver-"))
+        self.state = self.dir / "gh-state.json"
+        self.report = self.dir / "review.md"
+        self.report.write_text("Verdict: APPROVE\nSummary: fine.\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def deliver(self, mode: str, *targets: str, timeout: str = "3"):
+        return run_script(
+            DELIVER, "--report", str(self.report), "--commit", "abc1234", "--timeout", timeout, *targets,
+            env={"REVIEWER_GH": str(FAKE_GH), "FAKE_GH_STATE": str(self.state), "FAKE_GH_MODE": mode},
+        )
+
+    def posts(self) -> list[dict]:
+        return json.loads(self.state.read_text(encoding="utf-8"))["posts"] if self.state.exists() else []
+
+    def test_posts_to_each_target_and_prints_each_url(self):
+        r = self.deliver("ok", "--pr", "acme/widgets#7", "--pr", "acme/gadgets#3", "--issue", "acme/widgets#35")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        posts = self.posts()
+        self.assertEqual([p["endpoint"] for p in posts], [
+            "repos/acme/widgets/pulls/7/reviews", "repos/acme/gadgets/pulls/3/reviews", "repos/acme/widgets/issues/35/comments",
+        ])
+        self.assertEqual(posts[0]["fields"]["event"], "COMMENT")
+        self.assertEqual(posts[0]["fields"]["commit_id"], "abc1234")
+        self.assertEqual(posts[0]["fields"]["body"], "Verdict: APPROVE\nSummary: fine.\n")
+        self.assertNotIn("commit_id", posts[2]["fields"])
+        for p in posts:
+            self.assertIn(p["url"], r.stdout)
+        # Successful posts are never read back.
+        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["reads"], 0)
+
+    def test_each_pull_request_can_carry_its_own_reviewed_commit(self):
+        r = self.deliver("ok", "--pr", "acme/widgets#7", "--pr", "acme/gadgets#3@def5678")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([p["fields"]["commit_id"] for p in self.posts()], ["abc1234", "def5678"])
+        self.assertIn("posted acme/gadgets#3 ", r.stdout)
+
+    def test_a_timeout_after_the_post_landed_does_not_post_twice(self):
+        r = self.deliver("timeout-after-landing:2", "--pr", "acme/widgets#7", "--pr", "acme/gadgets#3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.posts()), 2)
+        self.assertIn("found after", r.stdout)
+
+    def test_a_failure_before_landing_is_retried_once(self):
+        r = self.deliver("fail:1", "--pr", "acme/widgets#7")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_a_target_that_keeps_failing_is_named_with_a_nonzero_exit(self):
+        r = self.deliver("fail:always-on-gadgets", "--pr", "acme/widgets#7", "--pr", "acme/gadgets#3")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("failed acme/gadgets#3", r.stdout)
+        self.assertEqual([p["endpoint"] for p in self.posts()], ["repos/acme/widgets/pulls/7/reviews"])
+
+
+if __name__ == "__main__":
+    unittest.main()
