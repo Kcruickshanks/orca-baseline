@@ -97,14 +97,14 @@ Hand the request to the owner instead only for a major reason:
 ## Review request
 - Change: <pull request link, or repo path and branch if uncommitted>
 - Base: <revision, or "empty" for a new repo>   Candidate: <revision, or "working tree">
-- Previous candidate: <re-reviews only: the Candidate of the request that the last verdict answered>
+- Previous candidate: <re-reviews only: the Candidate of the request that the last verdict answered, and that request's Base>
 - Contract: <issue link, or the acceptance criteria if there is no issue>
 - Verification: <commands, and which ones you ran on which host>
 - Self-check: <each changed behavioural assumption with the outcome you observed, and each place that restates or depends on what changed, with what it now does; on a re-review, you may point to the responses in Review history instead of repeating them>
 - Known gaps: <checks still needed on other hosts, anything the self-check couldn't confirm, anything deliberately left out>
 - Changed outside Git: <re-reviews only: acceptance material that changed since the last pass and that a commit comparison can't show, such as an example or walkthrough in the pull request body, or a clarification on the issue; or "none">
 - Report to: <the pull request, and whoever dispatched the review>
-- Review history: <"first review", or "re-review N of M" with the previous verdict or a link to it, and each earlier blocking finding with your triage line (step 7) and your response: how you fixed it, or the evidence for leaving it. Give each fix since the last pass its regression example: the failing condition, and the result you observed at the new candidate, from a focused test if one exists, otherwise a one-off probe. Also give your response to each non-blocking suggestion that changed files>
+- Review history: <"first review", or "re-review N of M" with a link to the previous verdict, and each earlier blocking finding, by the reviewer's ID (F1, F2 …), with your triage line (step 7) and your response: how you fixed it, or the evidence for leaving it. Give each fix since the last pass its regression example: the failing condition, and the result you observed at the new candidate, from a focused test if one exists, otherwise a one-off probe. Also give your response to each non-blocking suggestion that changed files>
 ```
 
 Don't merge until the owner says so. The owner reviews the change once it has passed review and decides the merge; step 8 covers what to do when told to merge.
