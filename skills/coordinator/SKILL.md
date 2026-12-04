@@ -83,17 +83,6 @@ If the task settles an architectural choice, say so in the issue and add an acce
 
 ## Hand-off
 
-On "approve", start the implementer in a fresh Orca workspace on a short-lived branch from the latest `main`, then name the workspace:
-
-```sh
-git fetch origin
-orca worktree create --repo name:<repo> --name <N>-<topic> --branch <type>/<N>-<topic> \
-  --base-branch origin/main --issue <N> --no-parent \
-  --agent <agent id> --model <model> --effort <effort> \
-  --prompt "Run the implementer skill for <issue link>" --json
-orca worktree set --worktree <id> --display-name "Implementer: #<N> <topic>"
-```
-
-`<N>` is the issue number and `<topic>` a few words joined by hyphens, for example `12-export-csv`, `feat/12-export-csv` and `Implementer: #12 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`, or from `result.launch.worktreeId` if that's missing. The agent id, model and effort are the implementer's in the Roles section, and `orca agent installed` lists the ids. Any value the issue sets for the implementer takes precedence. `--no-parent` makes the new workspace top-level, rather than a child of yours that the cleanup rules may remove first. Record the start on the issue as `handoff` step 5 describes, with `Starting implementer for #<N> from <your workspace>.` just before the launch and the result after it, so a later ranking of next issues knows it's started. Then tell the owner `Filed #<N> and started its implementer in <workspace> on <branch>. Nothing from you.`, with the workspace and branch the result names. On "approve, hold", give the owner the issue number and these commands instead of running them.
+On "approve", start the implementer in a fresh Orca workspace on a short-lived branch from the latest `main`, with the commands, naming and record of new work in `handoff` step 5. Its prompt is `Run the implementer skill for <issue link>`, and its agent id, model and effort are the implementer's for this issue, chosen as the Roles section says. The record on the issue lets a later ranking of next issues know it's started. Then tell the owner `Filed #<N> and started its implementer in <workspace> on <branch>. Nothing from you.`, with the workspace and branch the result names. On "approve, hold", give the owner the issue number and those commands instead of running them.
 
 Stay out of the implementation and the review, because their independence depends on it. Don't write production code or work on the change's branch; it belongs to the implementer. If you find yourself editing source, stop.
