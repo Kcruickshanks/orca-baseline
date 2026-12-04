@@ -15,32 +15,32 @@ The writer is too close to the work to see everything. An independent reviewer c
 
 ## Read only what each step needs
 
-Each model request re-sends everything the session holds, so whatever you read is paid for again on every later request. On every pass:
+Each model request re-sends everything the session holds, so whatever you read is paid for again on every later request, and what you write costs far more than what you read. On every pass:
 
+- Start with the collector (step 1). One command gathers what a pass would otherwise read piece by piece.
 - Don't re-read a file that's already in the session's context, such as an AGENTS.md your agent tool loaded at the start.
-- Batch independent reads and checks into as few requests as you can, such as several commands in one call.
-- On a re-review, read changed files at the delta's hunks and at the sections the restatement check names, not whole, unless you widen the review.
+- Batch independent reads, searches and checks into as few requests as you can. A re-review normally takes four to six requests: collect, follow dependencies and verify in one or two batches, then write and deliver. A large change earns more, and there's no ceiling.
+- This skill's scripts run the same in any shell, so don't spend requests setting up a different one.
+- Write little: run commands rather than composing long scripts inline, and write the report once.
 
 ## 1. Load the contract
 
 - Read AGENTS.md and the README it points to for the verification commands, supported hosts and data rules. Check the Roles section: confirm that you are the reviewer for this project. If the project has no Roles section, ask whoever requested the review. Skim the decision log so you can tell a deliberate choice from a regression.
-- Read the review request, including its review history on a re-review. With a pull request, run `gh pr view <N> --json title,body,comments,reviews` and `gh issue view <issue> --json title,body,comments`. The plain views leave out the comments and reviews, which is where scope changes, review requests and earlier verdicts are recorded. The acceptance criteria are the bar. With no issue, use the acceptance criteria the owner or coordinator supplied.
-- On a re-review, read the record since the last verdict in place of those full views, because pass 1 read the whole record and its verdict carries what it found. Read:
-  - the review request;
-  - the verdict the request links as the previous one;
-  - everything posted on each pull request and the issue after that verdict, which is where new owner decisions and scope changes appear;
-  - the items under "Changed outside Git";
-  - the acceptance criteria.
-
-  The previous verdict's link ends in its review id, which gives its time, and the time filters the rest:
+- Read the review request, including its review history on a re-review. Then gather the evidence with this skill's collector, once for each repository the request names, all in one call:
 
   ```sh
-  gh api repos/<owner>/<repo>/pulls/<N>/reviews/<review id> --jq '.submitted_at, .body'
-  gh pr view <N> --json comments,reviews --jq '[.comments[], .reviews[]] | map(select((.createdAt // .submittedAt) > "<verdict time>")) | sort_by(.createdAt // .submittedAt)'
-  gh issue view <issue> --json body,comments --jq '.body, [.comments[] | select(.createdAt > "<verdict time>")]'
+  uv run <this skill's folder>/scripts/collect.py --repo <checkout> --base <base> --candidate <candidate> \
+    --pr <N> --issue <issue>
   ```
 
-  Read the earlier conversation, earlier requests and long contract comments only when a finding, a criterion you re-check or an unconfirmed starting point needs them, such as a previous verdict that doesn't name the candidate it reviewed. Likewise, read the README at the sections the verification, a re-checked criterion or a finding needs.
+  On a re-review, add `--previous <previous candidate> --verdict <link to the previous verdict>`; `--help` lists the other options. The packet it prints holds the starting-point checks, the issue, the record and the diff. On pass 1 the record is everything: each pull request's body, comments and reviews, and the issue's comments, which is where scope changes, review requests and earlier verdicts are recorded. The acceptance criteria are the bar. With no issue, use the acceptance criteria the owner or coordinator supplied.
+- On a re-review, the packet holds the record since the last verdict instead, because pass 1 read the whole record and its verdict carries what it found:
+  - the verdict the request links as the previous one;
+  - everything posted on each pull request and the issue after that verdict, which is where new owner decisions and scope changes appear;
+  - each pull request's body unless it's unchanged since that verdict, and links to earlier comments that were edited;
+  - the issue, with its acceptance criteria.
+
+  Read the items under "Changed outside Git" as well. Read the earlier conversation, earlier requests and long contract comments only when a finding, a criterion you re-check or an unconfirmed starting point needs them, such as a previous verdict that doesn't name the candidate it reviewed. Likewise, read the README at the sections the verification, a re-checked criterion or a finding needs.
 - Note the base and the candidate. With a pull request, the base is where `main` was and the candidate is its head. Without one, use what the request names: a base revision compared with a working tree, or an empty base for a new repo.
 - Note the supported setup: what AGENTS.md, the README and the issue document (the hosts, how the project is installed and run, and the inputs it accepts), plus what the existing code already guarantees. Step 4 judges each finding against it.
 
@@ -48,7 +48,11 @@ Each model request re-sends everything the session holds, so whatever you read i
 
 On a re-review, read what the Re-reviews section describes: the delta once its starting point is confirmed, and otherwise the whole diff.
 
-Use `gh pr diff <N>` or `git diff <base>...<candidate>`. For an uncommitted working tree, `git diff <base>` shows changes to tracked files only, so also list new files with `git status --short` and read the ones that belong to the change, without staging anything. For a new repo, read every file. Check, in this order:
+The packet's diff shows each hunk with its whole enclosing section or function. Over its size cap, the packet gives an index of the hunks and saves the full diff to a file; read the ranges you need from it. The collector needs committed revisions. For an uncommitted working tree, `git diff <base>` shows changes to tracked files only, so also list new files with `git status --short` and read the ones that belong to the change, without staging anything. For a new repo, read every file.
+
+**Follow each change to whatever uses it.** For each rule, field, command, function or state the change adds or alters, search the candidate for it: its name, its old and new spellings, and the templates and tests that use it. Read the enclosing section or function at each hit, changed or not. The implementer's list of places that restate or depend on the change is a lead, not the boundary. Batch the searches in one call, and read a small file whole when that costs less than another lookup.
+
+Check, in this order:
 
 - **Acceptance criteria**: the diff meets each one, rather than only claiming to.
 - **Correctness**: logic, edge cases and any boundary the issue names. New behavior has tests.
@@ -90,7 +94,7 @@ Verdict: APPROVE | CHANGES REQUESTED
 Summary: <one sentence: the main reason for the verdict>
 Host: <where you ran checks>
 Checked: one line per criterion, with the evidence
-Blocking findings: numbered; file:line, the criterion it breaks, why, its preconditions, whether the supported setup reaches them (yes, no or unsure) with the evidence, any exception that applies, and a suggested direction
+Blocking findings: each with an ID (F1, F2 …) that later passes keep; file:line, the criterion it breaks, why, its preconditions, whether the supported setup reaches them (yes, no or unsure) with the evidence, any exception that applies, and a suggested direction
 Non-blocking suggestions: numbered
 Outside the supported setup: numbered; findings the supported setup can't reach and no exception covers, each with its preconditions and the evidence, for the owner to decide on
 Checks still needed: exact commands for hosts you couldn't use
@@ -99,19 +103,22 @@ New issues for the owner: re-reviews only; unrelated defects noticed for the fir
 
 On a re-review, fill in Checked as the Re-reviews section says instead of one line per criterion.
 
+Keep it short. Give each finding once, with its evidence and links, and don't restate the request or narrate what you did.
+
 APPROVE means every criterion is met and the required verification passed. A finding is blocking only if it breaks a criterion or is a real correctness or data-safety problem, and step 4 keeps it blocking. Findings listed under "Outside the supported setup" don't prevent an APPROVE.
 
-Write the report once, to a file, and deliver it to each place the request names:
+Write the report once, to a file. Then deliver it to each place the request names, in one call:
 
-- **Pull requests**: post the file as a comment review on every pull request the request names, in one call, with one command per pull request. Agents usually work under the owner's GitHub account, and GitHub doesn't let an account approve or request changes on its own pull request, so those reviews fail. The owner reads the verdict and decides the merge.
+- **Pull requests and issues**: post it with this skill's delivery script. It posts a comment review on each pull request, pinned to that pull request's reviewed commit, and a comment on each issue:
 
   ```sh
-  gh api repos/<owner>/<repo>/pulls/<N>/reviews -f event=COMMENT -F body=@<review.md> --jq .html_url
+  uv run <this skill's folder>/scripts/deliver.py --report <review.md> --commit <candidate> \
+    --pr <owner>/<repo>#<N> --pr <owner>/<other repo>#<N>@<its candidate> --issue <owner>/<repo>#<N>
   ```
 
-  A command that exits 0 and prints its review's URL has posted, so confirm each post from that call's output, and don't read the reviews or the file back. If a command fails, post that one again.
+  Agents usually work under the owner's GitHub account, and GitHub doesn't let an account approve or request changes on its own pull request, so the reviews are comments. The owner reads the verdict and decides the merge. Each `posted` line, with its URL, confirms that post, so don't read the reviews or the file back. A `failed` line names a target that still failed after the script's own retry: fix the cause and run the script again for that target alone.
 
-- **Whoever dispatched you**, such as the implementer: return the same report through the channel you were given, such as your final worker report. With no pull request, give it to the owner or coordinator to route.
+- **Whoever dispatched you**, such as the implementer: return the same report through the channel you were given, such as your final worker report. Chain it after the delivery script, so it goes only once every post has landed. With no pull request, give it to the owner or coordinator to route.
 
 Send findings back to the writer, through the owner or coordinator if you have no direct route; don't commit fixes yourself. If a criterion itself looks wrong, raise it with the owner rather than reinterpreting it. Don't approve a change whose required verification you did not run.
 
@@ -121,13 +128,13 @@ On a re-review, check that each earlier blocking finding is fixed and that the f
 
 A re-review checks what changed since the last reviewed candidate and carries the rest forward. In place of step 2's full read, step 3's full verification and step 5's line per criterion, work through the following. Pass 1 always gets the full review.
 
-- **Confirm the starting point.** The request's Previous candidate should match the Candidate of the request that the last verdict answered, be an ancestor of the new candidate (`git merge-base --is-ancestor <previous candidate> <candidate>` succeeds), and share its base. If any of that fails, or there's no comparable reviewed snapshot, as after a review of a working tree, say why, and don't use a delta. Read the whole diff as in step 2, with the items under "Changed outside Git", judge afresh each criterion whose earlier evidence you can't tie to the new candidate, and run the checks that judgment needs. A current failure you demonstrate there can block. Triage settled in an earlier pass stays settled, and an earlier defect you can show is unrelated to the fixes still goes under "New issues for the owner".
-- **Read the delta.** Once the starting point is confirmed, read `git diff <previous candidate>..<candidate>` and each item under "Changed outside Git" in the request. Confirm that the delta holds only fixes and the responses the review history declares. Review anything else in it as you would in pass 1; a problem there counts as one the fixes introduced.
+- **Confirm the starting point.** The request's Previous candidate should match the Candidate of the request that the last verdict answered, be an ancestor of the new candidate (`git merge-base --is-ancestor <previous candidate> <candidate>` succeeds), and share its base. The packet reports the ancestry and base checks; compare its previous candidate with the one the last verdict names. If any of that fails, or there's no comparable reviewed snapshot, as after a review of a working tree, say why, and don't use a delta. Read the whole diff as in step 2, with the items under "Changed outside Git", judge afresh each criterion whose earlier evidence you can't tie to the new candidate, and run the checks that judgment needs. A current failure you demonstrate there can block. Triage settled in an earlier pass stays settled, and an earlier defect you can show is unrelated to the fixes still goes under "New issues for the owner".
+- **Read the delta.** Once the starting point is confirmed, read the packet's delta (`<previous candidate>..<candidate>`, each hunk in its whole section or function) and each item under "Changed outside Git" in the request. Confirm that the delta holds only fixes and the responses the review history declares. Review anything else in it as you would in pass 1; a problem there counts as one the fixes introduced.
 - **Exercise each fix for an open blocker.** Run its regression example yourself, and follow the fix's effects into whatever consumes what it changed. Settle each triaged finding the implementer didn't fix under the triage rules below. A finding an earlier pass found resolved carries forward, unless this delta changes its evidence.
-- **Check every other place that restates or depends on what the fixes changed**, whether or not the delta touches it: sibling rules, templates, examples, docs and callers.
+- **Check every other place that restates or depends on what the fixes changed**, whether or not the delta touches it: sibling rules, templates, examples, docs and callers. Find them as step 2's "Follow each change to whatever uses it" describes.
 - **Re-check the criteria whose evidence the delta touched.** Carry the rest forward with one grouped citation that names the pass and commit. Carry forward only affirmative evidence: a gap an earlier pass recorded stays listed, and a criterion the last verdict left unassessed gets checked now.
 - **Verification.** Run the project's required verification on the new candidate, and any check the project or the issue requires on every candidate. Rerun other checks the issue names only if the delta touches what they test, or a criterion you judge afresh needs them. This is the verification a re-review requires.
-- **Report.** Use step 5's format. Under Checked, give each re-checked criterion, each piece of changed evidence and each outstanding gap a line of its own, then the grouped carry-forward citation. List open findings individually, as usual.
+- **Report.** Use step 5's format. Under Checked, give each re-checked criterion, each piece of changed evidence and each outstanding gap a line of its own, then the grouped carry-forward citation. List open findings individually, as usual, under their earlier IDs; a new finding takes the next free ID.
 - **Widening.** When the fixes are broad, you may review the full candidate within the same pass; say why. With a confirmed starting point, the blocking rules above still decide what can block.
 - **Unconfirmed tool behaviour.** If a criterion rests on a tool-behaviour assumption that the request lists as unconfirmed, get your own evidence before you approve, for example by reading the tool's source. Checks on another host stay under "Checks still needed".
 

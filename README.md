@@ -78,7 +78,7 @@ Then fill in `# Project specifics` and each role's model in its `AGENTS.md`, and
 
 ## Change a skill
 
-Edit `skills/<name>/SKILL.md`, commit, push, and pull on your other machines. Keep skills project-neutral. This setup is for Orca, so skills may assume Orca and use its CLI. They never name an agent tool or model, because which tool plays each role, on which model, belongs in each project's Roles section. Project commands belong in each project's `AGENTS.md`.
+Edit `skills/<name>/SKILL.md`, commit, push, and pull on your other machines. A skill can carry scripts in its own folder, as the reviewer's `scripts/` does; they follow the same rules as `scripts/`, and their tests in `tests/` run with `uv run --no-project python -m unittest discover -s tests`. Keep skills project-neutral. This setup is for Orca, so skills may assume Orca and use its CLI. They never name an agent tool or model, because which tool plays each role, on which model, belongs in each project's Roles section. Project commands belong in each project's `AGENTS.md`.
 
 Start each description with what the skill does and when to use it, because Codex shows only about the first 100 characters. Never put ` #` in a description: YAML reads it as the start of a comment and drops the rest.
 

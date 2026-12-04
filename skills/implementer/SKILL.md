@@ -104,7 +104,7 @@ Hand the request to the owner instead only for a major reason:
 - Known gaps: <checks still needed on other hosts, anything the self-check couldn't confirm, anything deliberately left out>
 - Changed outside Git: <re-reviews only: acceptance material that changed since the last pass and that a commit comparison can't show, such as an example or walkthrough in the pull request body, or a clarification on the issue; or "none">
 - Report to: <the pull request, and whoever dispatched the review>
-- Review history: <"first review", or "re-review N of M" with the previous verdict or a link to it, and each earlier blocking finding with your triage line (step 7) and your response: how you fixed it, or the evidence for leaving it. Give each fix since the last pass its regression example: the failing condition, and the result you observed at the new candidate, from a focused test if one exists, otherwise a one-off probe. Also give your response to each non-blocking suggestion that changed files>
+- Review history: <"first review", or "re-review N of M" with a link to the previous verdict, and each earlier blocking finding, by the reviewer's ID (F1, F2 …), with your triage line (step 7) and your response: how you fixed it, or the evidence for leaving it. Give each fix since the last pass its regression example: the failing condition, and the result you observed at the new candidate, from a focused test if one exists, otherwise a one-off probe. Also give your response to each non-blocking suggestion that changed files>
 ```
 
 Don't merge until the owner says so. The owner reviews the change once it has passed review and decides the merge; step 8 covers what to do when told to merge.
