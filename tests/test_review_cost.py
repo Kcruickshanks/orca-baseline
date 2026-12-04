@@ -1,0 +1,86 @@
+"""Tests for scripts/review_cost.py, which reads review session logs.
+
+    uv run --no-project python -m unittest discover -s tests -v
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "review_cost.py"
+PASS2 = Path.home() / ".codex/sessions/2026/12/03/rollout-2026-12-03T12-21-04-01a23cb5-980f-7270-9eb0-aae59f73f356.jsonl"
+
+
+def usage(inp: int, cached: int, out: int, reasoning: int = 0) -> dict:
+    return {"input_tokens": inp, "cached_input_tokens": cached, "output_tokens": out,
+            "reasoning_output_tokens": reasoning, "total_tokens": inp + out}
+
+
+def run(*args: str):
+    return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8")
+
+
+class ReviewCostTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="review-cost-"))
+        rows = [
+            {"type": "session_meta", "payload": {"cwd": "C:/work/review-pr-9-pass1"}},
+            {"type": "turn_context", "payload": {"model": "m-1", "effort": "high"}},
+            {"type": "response_item", "payload": {"type": "custom_tool_call", "input": "git diff a..b"}},
+            {"type": "token_usage_record", "payload": {"usage": usage(10_000, 4_000, 300, 100)}},
+            {"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": usage(10_000, 4_000, 300, 100)},
+                                              "rate_limits": {"primary": {"used_percent": 10.0, "resets_at": 1}}}},
+            {"type": "response_item", "payload": {"type": "function_call", "arguments": "uv run deliver.py --report r.md --pr o/r#9"}},
+            {"type": "token_usage_record", "payload": {"usage": usage(20_000, 18_000, 500, 200)}},
+            {"type": "token_usage_record", "payload": {"usage": usage(21_000, 20_000, 100, 0)}},
+            {"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": usage(51_000, 42_000, 900, 300)},
+                                              "rate_limits": {"primary": {"used_percent": 14.0, "resets_at": 1}}}},
+        ]
+        self.log = self.dir / "rollout-test.jsonl"
+        self.log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    def test_sums_the_requests_and_finds_the_first_post(self):
+        r = run("--json", str(self.log))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        row = json.loads(r.stdout)[0]
+        self.assertEqual(row["requests"], 3)
+        self.assertEqual(row["uncached_input"], 9_000)
+        self.assertEqual(row["cached_input"], 42_000)
+        self.assertEqual(row["output"], 900)
+        self.assertEqual(row["reasoning"], 300)
+        self.assertEqual(row["total"], 51_900)
+        self.assertEqual(row["post_to_end_requests"], 2)  # the delivery request and the one after it
+        self.assertTrue(row["matches_last_token_count"])
+        self.assertEqual(row["quota_points_displayed"], 4.0)  # 10% to 14%
+        self.assertAlmostEqual(row["quota_points_fitted"], 0.084 * 9 + 0.0071 * 42 + 0.92 * 0.9, places=3)
+        self.assertEqual((row["model"], row["effort"]), ("m-1", "high"))
+
+    def test_a_few_seconds_of_jitter_in_the_reset_time_is_the_same_window(self):
+        text = self.log.read_text(encoding="utf-8").replace('"resets_at": 1}}}}\n', '"resets_at": 9}}}}\n', 1)
+        self.log.write_text(text, encoding="utf-8")
+        row = json.loads(run("--json", str(self.log)).stdout)[0]
+        self.assertFalse(row["window_changed"])
+        self.assertEqual(row["quota_points_displayed"], 4.0)
+
+    def test_prints_a_markdown_table(self):
+        r = run(str(self.log))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("| Log | Model | Requests |", r.stdout)
+        self.assertIn("rollout-test.jsonl", r.stdout)
+
+    @unittest.skipUnless(PASS2.exists(), "PR #29 pass 2's log is only on the implementer's machine")
+    def test_reproduces_pr29_pass2(self):
+        row = json.loads(run("--json", str(PASS2)).stdout)[0]
+        self.assertEqual((row["requests"], row["total"], row["uncached_input"]), (18, 1_351_359, 73_581))
+        self.assertEqual(row["post_to_end_requests"], 6)
+
+
+if __name__ == "__main__":
+    unittest.main()
