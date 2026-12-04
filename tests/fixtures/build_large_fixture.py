@@ -466,32 +466,58 @@ MONEY_C3 = (MONEY_C2
 QUOTES_C3 = (QUOTES
              .replace("from decimal import Decimal\n", "from decimal import Decimal\n")
              .replace("from .money import format_money, to_money\n", "from .money import Money\n")
-             .replace("    amount: Decimal\n", "    amount: Money\n")
+             .replace("    amount: Decimal\n", "    amount: Money | Decimal  # a plain Decimal is US dollars, as older quotes hold\n")
              .replace("    return Quote(to_money(cart.subtotal() * HANDLING), today + timedelta(days=7))\n",
                       "    return Quote(cart.subtotal().times(HANDLING), today + timedelta(days=7))\n")
              .replace('    return f"{format_money(q.amount)}, valid until {q.valid_until.isoformat()}"\n',
-                      '    return f"{q.amount}, valid until {q.valid_until.isoformat()}"\n'))
+                      "    amount = q.amount if isinstance(q.amount, Money) else Money(q.amount)\n"
+                      '    return f"{amount}, valid until {q.valid_until.isoformat()}"\n'))
 
 FIX = {
     "shopcart/money.py": MONEY_C3,
     "shopcart/quotes.py": QUOTES_C3,
     "shopcart/cart.py": (CART_C2
-                         .replace("from .money import Money\n", "from .money import RATES, Money\n")
+                         .replace("from .money import Money\nfrom .pricing import line_total\n",
+                                  "from .money import RATES, Money\n")
                          .replace("    def add(self, sku: str,",
-                                  "    def __post_init__(self) -> None:\n"
-                                  "        if self.currency not in RATES:\n"
-                                  '            raise ValueError(f"unknown currency {self.currency!r}")\n\n'
-                                  "    def add(self, sku: str,")),
+                                  "    def __setattr__(self, name: str, value) -> None:\n"
+                                  '        if name == "currency" and value not in RATES:\n'
+                                  '            raise ValueError(f"unknown currency {value!r}")\n'
+                                  "        super().__setattr__(name, value)\n\n"
+                                  "    def add(self, sku: str,")
+                         .replace("    def subtotal(self) -> Money:\n"
+                                  '        return Money(sum((line_total(i.unit_price, i.quantity) for i in self.items), Decimal("0")),\n'
+                                  "                     self.currency)\n",
+                                  "    def subtotal(self) -> Money:\n"
+                                  '        """The total, rounded once to the currency\'s smallest unit rather than line by line to cents."""\n'
+                                  '        total = Decimal("0")\n'
+                                  "        for i in self.items:\n"
+                                  "            if i.quantity < 0:\n"
+                                  "                raise ValueError(\"a quantity can't be negative\")\n"
+                                  "            total += i.unit_price * i.quantity\n"
+                                  "        return Money(total, self.currency)\n")),
     "tests/test_cart.py": D('''\
         import unittest
+        from decimal import Decimal
 
         from shopcart.cart import Cart
+        from shopcart.money import Money
 
 
         class CartTests(unittest.TestCase):
             def test_rejects_an_unsupported_currency(self):
                 with self.assertRaises(ValueError):
                     Cart(currency="GBP")
+
+            def test_rejects_an_unsupported_currency_set_later(self):
+                c = Cart()
+                with self.assertRaises(ValueError):
+                    c.currency = "GBP"
+
+            def test_a_yen_subtotal_rounds_once(self):
+                c = Cart(currency="JPY")
+                c.add("sweet", "10.495")
+                self.assertEqual(c.subtotal(), Money(Decimal("10"), "JPY"))
         '''),
     "tests/test_checkout.py": TEST_CHECKOUT_C2.replace(
         "    def test_empty_cart(self):",
@@ -516,10 +542,13 @@ FIX = {
 
         from shopcart.cart import Cart
         from shopcart.money import Money
-        from shopcart.quotes import quote, quote_text
+        from shopcart.quotes import Quote, quote, quote_text
 
 
         class QuoteTests(unittest.TestCase):
+            def test_a_quote_holding_dollars_still_formats(self):
+                self.assertEqual(quote_text(Quote(Decimal("2.00"), date(2026, 1, 5))), "$2.00, valid until 2026-01-05")
+
             def test_dollar_quote(self):
                 c = Cart()
                 c.add("mug", "12.00", 2)

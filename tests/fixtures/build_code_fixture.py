@@ -474,7 +474,9 @@ CHANGES = [
 
 
 def git(repo: Path, *args: str, env: dict | None = None) -> str:
-    full = dict(os.environ, **(env or {}))
+    # Ignore the user's and the system's Git settings, which can change commit ids
+    # (i18n.commitEncoding adds a header, commit.gpgsign a signature).
+    full = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, **(env or {}))
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
                           encoding="utf-8", check=True, env=full).stdout.strip()
 

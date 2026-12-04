@@ -375,6 +375,36 @@ class Pr29FixtureTests(unittest.TestCase):
             shutil.rmtree(out.parent, ignore_errors=True)
 
 
+FIXTURE_BUILDERS = Path(__file__).resolve().parent / "fixtures"
+SMALL_IDS = {"main": "29500e1dea048a4fb8ad1b5ab6072cca27de9118",
+             "discount-fractions": "6838111cd1544c7d198420bda26fb80e13eb7dc4",
+             "free-shipping": "dcbdfe5442f767752beb6e4bf04677a93cb43cab"}
+LARGE_IDS = {"main": "a019375f76bfe3a3fbe11fbd8b99bf67e7c8e754",
+             "discount-fractions": "22c72c5589e64f37945b38705e02978d18814568",
+             "multi-currency": "43a47fb682cf65098265df2c9beaa4aa4ad5309d",
+             "multi-currency-fix": "7a1fd895842386b37ee47c2f67dc11f3d4a5ce72"}
+
+
+class FixtureBuilderTests(unittest.TestCase):
+    """The fixtures must build the measured commits on any machine, whatever its Git settings."""
+
+    def test_user_git_settings_dont_change_the_commit_ids(self):
+        work = Path(tempfile.mkdtemp(prefix="fixture-ids-"))
+        try:
+            hostile = work / "gitconfig"
+            hostile.write_text("[i18n]\n\tcommitEncoding = ISO-8859-1\n[commit]\n\tgpgsign = true\n"
+                               "[user]\n\tsigningkey = no-such-key\n", encoding="utf-8")
+            env = {"GIT_CONFIG_GLOBAL": str(hostile)}
+            for builder, ids in (("build_code_fixture.py", SMALL_IDS), ("build_large_fixture.py", LARGE_IDS)):
+                repo = work / builder
+                r = run_script(FIXTURE_BUILDERS / builder, str(repo), env=env, timeout=120)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                for branch, sha in ids.items():
+                    self.assertEqual(git(repo, "rev-parse", branch), sha, f"{builder} {branch}")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+
 CHECK = SCRIPTS / "check.py"
 
 
