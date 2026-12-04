@@ -15,12 +15,17 @@ The writer is too close to the work to see everything. An independent reviewer c
 
 ## Read only what each step needs
 
-Each model request re-sends everything the session holds, so whatever you read is paid for again on every later request, and what you write costs far more than what you read. On every pass:
+Each model request re-sends everything the session holds, so every extra request costs again, and what you write costs far more than what you read. After you've read this skill, a pass normally takes four calls:
 
-- Start with the collector (step 1). One command gathers what a pass would otherwise read piece by piece.
+1. **Collect and verify.** Check out the candidate, run the collector (step 1) and run the request's verification with the check runner (step 3), all in one call. Read the packet whole, in that call's output.
+2. **Follow the change.** Run step 2's searches, and on a re-review each fix's regression example, in one call.
+3. **Settle what's left**, only if call 2 raised a question that the evidence in hand can't answer.
+4. **Write and deliver.** Write the report to a file, then post it with the delivery script and send your report to whoever dispatched you, in one call (step 5).
+
+A large change earns more calls, and there's no ceiling. Within each call:
+
 - Don't re-read a file that's already in the session's context, such as an AGENTS.md your agent tool loaded at the start.
-- Batch independent reads, searches and checks into as few requests as you can. A re-review normally takes four to six requests: collect, follow dependencies and verify in one or two batches, then write and deliver. A large change earns more, and there's no ceiling.
-- This skill's scripts run the same in any shell, so don't spend requests setting up a different one.
+- Run commands through this skill's scripts, which work the same in any shell, rather than setting up a different shell.
 - Write little: run commands rather than composing long scripts inline, and write the report once.
 
 ## 1. Load the contract
@@ -33,7 +38,7 @@ Each model request re-sends everything the session holds, so whatever you read i
     --pr <N> --issue <issue>
   ```
 
-  On a re-review, add `--previous <previous candidate> --verdict <link to the previous verdict>`; `--help` lists the other options. The packet it prints holds the starting-point checks, the issue, the record and the diff. On pass 1 the record is everything: each pull request's body, comments and reviews, and the issue's comments, which is where scope changes, review requests and earlier verdicts are recorded. The acceptance criteria are the bar. With no issue, use the acceptance criteria the owner or coordinator supplied.
+  On a re-review, add `--previous <previous candidate> --verdict <link to the previous verdict>`; `--help` lists the other options. Read the packet whole, in the output of the call that runs it. The packet holds the starting-point checks, the issue, the record and the diff. On pass 1 the record is everything: each pull request's body, comments and reviews, and the issue's comments, which is where scope changes, review requests and earlier verdicts are recorded. The acceptance criteria are the bar. With no issue, use the acceptance criteria the owner or coordinator supplied.
 - On a re-review, the packet holds the record since the last verdict instead, because pass 1 read the whole record and its verdict carries what it found:
   - the verdict the request links as the previous one;
   - everything posted on each pull request and the issue after that verdict, which is where new owner decisions and scope changes appear;
@@ -70,6 +75,14 @@ git switch --detach <candidate>
 ```
 
 Verify an uncommitted candidate in place, without modifying it. Run the verification the project requires for this kind of change; AGENTS.md may require some checks only for certain changes. Where the issue names a boundary or cutoff, confirm the behavior on each side of it. Record which host you used, which optional checks you skipped, and any required check you couldn't run.
+
+Run the checks with this skill's check runner. Write the commands to a file, one per line, and run:
+
+```sh
+uv run <this skill's folder>/scripts/check.py --repo <checkout> --file <commands file>
+```
+
+It runs each command in the checkout through Bash (Git's own Bash on Windows) and prints each one's exit status and output, so commands written for Bash work on every host. A file keeps the commands intact: Windows PowerShell strips the double quotes inside arguments it passes to programs.
 
 On a re-review, check out the candidate and record the same way, but run the verification that the Re-reviews section requires rather than every check again.
 
@@ -118,7 +131,7 @@ Write the report once, to a file. Then deliver it to each place the request name
 
   Agents usually work under the owner's GitHub account, and GitHub doesn't let an account approve or request changes on its own pull request, so the reviews are comments. The owner reads the verdict and decides the merge. Each `posted` line, with its URL, confirms that post, so don't read the reviews or the file back. A `failed` line names a target that still failed after the script's own retry: fix the cause and run the script again for that target alone.
 
-- **Whoever dispatched you**, such as the implementer: return the same report through the channel you were given, such as your final worker report. Chain it after the delivery script, so it goes only once every post has landed. With no pull request, give it to the owner or coordinator to route.
+- **Whoever dispatched you**, such as the implementer: return the same report through the channel you were given, such as your final worker report. Send it in the same call as the delivery script, after it, so it goes only once every post has landed. With no pull request, give it to the owner or coordinator to route.
 
 Send findings back to the writer, through the owner or coordinator if you have no direct route; don't commit fixes yourself. If a criterion itself looks wrong, raise it with the owner rather than reinterpreting it. Don't approve a change whose required verification you did not run.
 

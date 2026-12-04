@@ -325,6 +325,61 @@ class Pr29FixtureTests(unittest.TestCase):
             shutil.rmtree(out.parent, ignore_errors=True)
 
 
+CHECK = SCRIPTS / "check.py"
+
+
+class CheckTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.repo = TempRepo()
+        self.repo.commit({"marker.txt": "here\n"}, "base")
+
+    def tearDown(self) -> None:
+        self.repo.cleanup()
+
+    def check(self, *commands: str, extra: tuple[str, ...] = ()):
+        return run_script(CHECK, "--repo", str(self.repo.dir), *extra, "--", *commands)
+
+    def test_runs_each_command_through_bash_and_reports_exit_statuses(self):
+        r = self.check('echo "sum $((2 + 3))"', "test -f marker.txt", "grep -q nothing marker.txt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("sum 5", r.stdout)  # Bash arithmetic, so not cmd or PowerShell
+        self.assertIn("1. exit 0", r.stdout)
+        self.assertIn("2. exit 0", r.stdout)  # ran in --repo
+        self.assertIn("3. exit 1", r.stdout)  # a failing command is reported, not fatal
+
+    def test_commands_can_come_from_a_file_so_no_shell_reparses_their_quotes(self):
+        commands = self.repo.dir.parent / f"{self.repo.dir.name}-checks.txt"
+        commands.write_text(
+            '# the request\'s verification, one command per line\n'
+            'echo "a b" | wc -w\n\n'
+            'grep -c "here" marker.txt; test "$?" = 0 && echo ok\n',
+            encoding="utf-8",
+        )
+        try:
+            r = run_script(CHECK, "--repo", str(self.repo.dir), "--file", str(commands))
+        finally:
+            commands.unlink()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("2 command(s)", r.stdout)  # the comment and the blank line are skipped
+        self.assertRegex(r.stdout, r"1\. exit 0 .*\n\s*2\n")  # "a b" stayed one quoted string
+        self.assertIn("ok", r.stdout)
+
+    @unittest.skipUnless(os.name == "nt", "Windows only")
+    def test_on_windows_the_shell_is_gits_bash_not_wsl(self):
+        r = self.check("uname -s")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue("MINGW" in r.stdout or "MSYS" in r.stdout, r.stdout)
+
+    def test_long_output_is_capped_and_saved_in_full(self):
+        r = self.check("seq 1 500", extra=("--max-lines", "20"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("480 more lines", r.stdout)
+        saved = [line.split("saved at ", 1)[1].rstrip(")") for line in r.stdout.splitlines() if "saved at " in line]
+        self.assertEqual(len(saved), 1)
+        self.assertIn("\n500\n", Path(saved[0]).read_text(encoding="utf-8") + "\n")
+        Path(saved[0]).unlink()
+
+
 class DeliverTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="reviewer-deliver-"))
