@@ -51,6 +51,18 @@ def find_bash() -> str:
     return shutil.which("bash") or "/bin/sh"
 
 
+def read_commands(path: Path) -> str:
+    """The file's text, whether it's plain UTF-8 or carries a byte-order mark.
+
+    Windows PowerShell 5.1 writes UTF-16 with a mark when you use ">", and
+    UTF-8 with a mark when you use Set-Content -Encoding UTF8.
+    """
+    data = path.read_bytes()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    return data.decode("utf-8-sig")
+
+
 def main() -> int:
     utf8_output()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -62,7 +74,7 @@ def main() -> int:
     a = p.parse_args()
 
     if a.file:
-        a.commands += [line.strip() for line in a.file.read_text(encoding="utf-8").splitlines()
+        a.commands += [line.strip() for line in read_commands(a.file).splitlines()
                        if line.strip() and not line.lstrip().startswith("#")]
     if not a.commands:
         print("error: give the commands as arguments or with --file", file=sys.stderr)

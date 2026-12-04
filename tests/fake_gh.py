@@ -7,6 +7,7 @@ behaviour of each POST:
 - timeout-after-landing:<n>: on the n-th POST, record it, then hang.
 - fail:<n>: on the n-th POST, fail without recording it.
 - fail:always-on-gadgets: every POST to a `gadgets` endpoint fails.
+- Adding `,lookup-fails-from:<n>` makes the n-th GET and every later one fail.
 
 A GET (a listing, as deliver.py makes to reconcile) prints each recorded post
 for that endpoint as one JSON object per line, as `gh api --jq '.[] | {...}'`
@@ -50,7 +51,9 @@ def main(argv: list[str]) -> int:
             i += 1
     state_path = Path(os.environ["FAKE_GH_STATE"])
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {"posts": [], "reads": 0, "count": 0}
-    mode = os.environ.get("FAKE_GH_MODE", "ok")
+    modes = os.environ.get("FAKE_GH_MODE", "ok").split(",")
+    mode = modes[0]
+    lookup_fails_from = next((int(m.split(":")[1]) for m in modes if m.startswith("lookup-fails-from:")), None)
 
     def save() -> None:
         state_path.write_text(json.dumps(state), encoding="utf-8")
@@ -58,6 +61,9 @@ def main(argv: list[str]) -> int:
     if method == "GET":
         state["reads"] += 1
         save()
+        if lookup_fails_from is not None and state["reads"] >= lookup_fails_from:
+            print("HTTP 503: Service Unavailable", file=sys.stderr)
+            return 1
         for p in state["posts"]:
             if p["endpoint"] == endpoint:
                 print(json.dumps({"html_url": p["url"], "body": p["fields"].get("body", ""),

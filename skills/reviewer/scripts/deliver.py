@@ -3,16 +3,22 @@
 # ///
 """Post one review report to every pull request and issue named, in one command.
 
-Each pull request gets a comment review pinned to the reviewed commit; each
-issue gets a comment. The script prints one line per target: `posted <target>
-<url>`, or `failed <target>: <error>`. It exits 1 if any target failed. It
-never reads back a post that succeeded: the exit status and the URL that
-GitHub returns are the confirmation.
+Each pull request gets a comment review pinned to its reviewed commit, which
+every pull request needs (--commit, or <ref>@<commit> for one that differs).
+Each issue gets a comment. The script prints one line per target:
 
-A post can fail after it has landed, as when the connection drops before the
-reply arrives. So before retrying a failed target once, the script lists that
-target's reviews or comments and looks for this report. If it's there, the
-target counts as posted, and nothing is posted twice.
+- `posted <target> <url>`: the report is there.
+- `failed <target>: <error>`: the report isn't there.
+- `uncertain <target>: <error>`: a post may have landed but couldn't be
+  confirmed; look at the target before running the script again.
+
+It exits 1 if any target failed or is uncertain. It never reads back a post
+that succeeded: the URL GitHub returns is the confirmation.
+
+So that running it again never posts twice, it first checks each target for
+an existing copy of this report (on a pull request, one pinned to the same
+commit) and skips the target if one is there. After a failed post it checks
+again, and retries once only when that check shows the report isn't there.
 
 Example:
 
@@ -31,6 +37,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import gh_command, label, parse_ref, repo_slug, run, utf8_output  # noqa: E402
 
+UNKNOWN = object()  # a lookup that couldn't say either way
+
 
 def normalise(text: str) -> str:
     return text.replace("\r\n", "\n").strip()
@@ -47,15 +55,15 @@ def attempt(args: list[str], timeout: float) -> tuple[bool, str]:
     return False, lines[0].strip()
 
 
-def already_posted(endpoint: str, body: str, commit: str | None, timeout: float) -> str | None:
-    """The URL of a post on this target with this exact report, if one landed."""
-    fields = "{html_url, body, commit_id}"
+def existing_copy(endpoint: str, body: str, commit: str | None, timeout: float):
+    """The URL of a post on this target with this exact report, None if there's none, or UNKNOWN."""
     try:
-        out = run([*gh_command(), "api", "--paginate", endpoint, "--jq", f".[] | {fields}"], timeout=timeout)
+        out = run([*gh_command(), "api", "--paginate", endpoint, "--jq", ".[] | {html_url, body, commit_id}"],
+                  timeout=timeout)
     except subprocess.TimeoutExpired:
-        return None
+        return UNKNOWN
     if out.returncode != 0:
-        return None
+        return UNKNOWN
     want = normalise(body)
     for line in out.stdout.splitlines():
         try:
@@ -68,6 +76,33 @@ def already_posted(endpoint: str, body: str, commit: str | None, timeout: float)
             continue
         return item.get("html_url")
     return None
+
+
+def deliver(name: str, endpoint: str, post: list[str], body: str, commit: str | None, timeout: float) -> bool:
+    found = existing_copy(endpoint, body, commit, timeout)
+    if found is UNKNOWN:
+        print(f"failed {name}: couldn't check it for an earlier copy of this report, so nothing was posted")
+        return False
+    if found:
+        print(f"posted {name} {found} (already there)")
+        return True
+    error = ""
+    for tries in (1, 2):
+        ok, result = attempt(post, timeout)
+        if ok:
+            print(f"posted {name} {result}" + (f" (on retry, after: {error})" if tries == 2 else ""))
+            return True
+        error = result
+        found = existing_copy(endpoint, body, commit, timeout)
+        if found is UNKNOWN:
+            print(f"uncertain {name}: the post may have landed ({error}), and the check for it failed; "
+                  f"look at {name} before running this again")
+            return False
+        if found:
+            print(f"posted {name} {found} (found after: {error})")
+            return True
+    print(f"failed {name}: {error}")
+    return False
 
 
 def main() -> int:
@@ -87,6 +122,11 @@ def main() -> int:
         print(f"error: {a.report} is empty", file=sys.stderr)
         return 2
     prs = [(r.rpartition("@")[0], r.rpartition("@")[2]) if "@" in r else (r, a.commit) for r in a.pr]
+    unpinned = [r for r, commit in prs if not commit]
+    if unpinned:
+        print(f"error: every --pr needs its reviewed commit, from --commit or <ref>@<commit>; missing for "
+              f"{', '.join(unpinned)}. Nothing was posted.", file=sys.stderr)
+        return 2
     refs = [r for r, _ in prs] + a.issue
     slug = repo_slug(a.repo.resolve()) if any(r.strip().lstrip("#").isdigit() for r in refs) else None
     targets = [("pr", parse_ref(r, slug), commit) for r, commit in prs]
@@ -95,31 +135,17 @@ def main() -> int:
         print("error: name at least one --pr or --issue", file=sys.stderr)
         return 2
 
-    failed = 0
+    ok = True
     for kind, (owner, repo, number), commit in targets:
-        name = label(owner, repo, number)
         if kind == "pr":
             endpoint = f"repos/{owner}/{repo}/pulls/{number}/reviews"
-            extra = ["-f", "event=COMMENT"] + (["-f", f"commit_id={commit}"] if commit else [])
+            extra = ["-f", "event=COMMENT", "-f", f"commit_id={commit}"]
         else:
             endpoint = f"repos/{owner}/{repo}/issues/{number}/comments"
             extra = []
         post = ["api", endpoint, "-X", "POST", *extra, "-F", f"body=@{a.report.resolve()}", "--jq", ".html_url"]
-        ok, result = attempt(post, a.timeout)
-        if ok:
-            print(f"posted {name} {result}")
-            continue
-        found = already_posted(endpoint, body, commit, a.timeout)
-        if found:
-            print(f"posted {name} {found} (found after: {result})")
-            continue
-        ok, retry = attempt(post, a.timeout)
-        if ok:
-            print(f"posted {name} {retry} (on retry, after: {result})")
-        else:
-            print(f"failed {name}: {retry}")
-            failed += 1
-    return 1 if failed else 0
+        ok &= deliver(label(owner, repo, number), endpoint, post, body, commit, a.timeout)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

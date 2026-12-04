@@ -414,6 +414,21 @@ class CheckTests(unittest.TestCase):
         self.assertRegex(r.stdout, r"1\. exit 0 .*\n\s*2\n")  # "a b" stayed one quoted string
         self.assertIn("ok", r.stdout)
 
+    def test_command_files_written_by_windows_powershell_work(self):
+        # PowerShell 5.1's ">" writes UTF-16 with a byte-order mark; Set-Content -Encoding UTF8 writes a UTF-8 mark.
+        for name, data in (("utf16", "﻿echo first\r\necho second\r\n".encode("utf-16-le")),
+                           ("utf8bom", "﻿echo first\r\necho second\r\n".encode("utf-8"))):
+            path = self.repo.dir.parent / f"{self.repo.dir.name}-{name}.txt"
+            path.write_bytes(data)
+            try:
+                r = run_script(CHECK, "--repo", str(self.repo.dir), "--file", str(path))
+            finally:
+                path.unlink()
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("1. exit 0", r.stdout, name)
+            self.assertIn("first", r.stdout, name)
+            self.assertIn("2. exit 0", r.stdout, name)
+
     @unittest.skipUnless(os.name == "nt", "Windows only")
     def test_on_windows_the_shell_is_gits_bash_not_wsl(self):
         r = self.check("uname -s")
@@ -462,8 +477,35 @@ class DeliverTests(unittest.TestCase):
         self.assertNotIn("commit_id", posts[2]["fields"])
         for p in posts:
             self.assertIn(p["url"], r.stdout)
-        # Successful posts are never read back.
-        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["reads"], 0)
+        # One check per target for an earlier copy, before posting; successful posts are never read back.
+        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["reads"], 3)
+
+    def test_a_rerun_skips_a_target_that_already_has_the_report(self):
+        self.deliver("ok", "--pr", "acme/widgets#7")
+        r = self.deliver("ok", "--pr", "acme/widgets#7")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertIn("already there", r.stdout)
+
+    def test_a_failed_lookup_after_a_lost_reply_does_not_post_again(self):
+        # The post lands but its reply is lost, then the lookup that would confirm it fails.
+        r = self.deliver("timeout-after-landing:1,lookup-fails-from:2", "--pr", "acme/widgets#7")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertIn("uncertain acme/widgets#7", r.stdout)
+
+    def test_nothing_is_posted_when_the_first_check_fails(self):
+        r = self.deliver("lookup-fails-from:1", "--pr", "acme/widgets#7")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(self.posts(), [])
+        self.assertIn("failed acme/widgets#7", r.stdout)
+
+    def test_every_pull_request_needs_its_reviewed_commit(self):
+        r = run_script(DELIVER, "--report", str(self.report), "--pr", "acme/widgets#7", "--issue", "acme/widgets#35",
+                       env={"REVIEWER_GH": str(FAKE_GH), "FAKE_GH_STATE": str(self.state), "FAKE_GH_MODE": "ok"})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("reviewed commit", r.stderr)
+        self.assertEqual(self.posts(), [])
 
     def test_each_pull_request_can_carry_its_own_reviewed_commit(self):
         r = self.deliver("ok", "--pr", "acme/widgets#7", "--pr", "acme/gadgets#3@def5678")
