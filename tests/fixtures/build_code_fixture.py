@@ -22,9 +22,12 @@ It then prints the review request for each change, ready to dispatch.
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 from pathlib import Path
 
@@ -473,10 +476,18 @@ CHANGES = [
 ]
 
 
+_EMPTY_HOME = tempfile.mkdtemp(prefix="fixture-git-home-")  # holds no Git config or attributes
+atexit.register(shutil.rmtree, _EMPTY_HOME, True)
+
+
 def git(repo: Path, *args: str, env: dict | None = None) -> str:
-    # Ignore the user's and the system's Git settings, which can change commit ids
-    # (i18n.commitEncoding adds a header, commit.gpgsign a signature).
-    full = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, **(env or {}))
+    # Run Git with none of the user's or system's settings, which can change commit ids:
+    # i18n.commitEncoding adds a header, commit.gpgsign a signature, and an attributes file's
+    # working-tree-encoding changes what's staged. Every inherited GIT_* variable goes too,
+    # including config passed through the environment (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT).
+    full = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    full.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1",
+                XDG_CONFIG_HOME=_EMPTY_HOME, **(env or {}))
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
                           encoding="utf-8", check=True, env=full).stdout.strip()
 
