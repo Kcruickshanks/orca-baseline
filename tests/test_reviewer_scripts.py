@@ -134,7 +134,7 @@ class CollectDiffTests(unittest.TestCase):
         self.assertEqual(self.out.read_text(encoding="utf-8"), r.stdout)
 
     def test_rereview_confirms_the_starting_point_and_shows_the_delta(self):
-        r = self.collect("--previous", self.previous, "--since", "2026-01-01T00:00:00Z")
+        r = self.collect("--previous", self.previous, "--previous-base", self.base, "--since", "2026-01-01T00:00:00Z")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Re-review", r.stdout)
         self.assertIn("Starting point confirmed", r.stdout)
@@ -146,7 +146,8 @@ class CollectDiffTests(unittest.TestCase):
     def test_an_unchanged_candidate_has_an_empty_delta(self):
         r = run_script(
             COLLECT, "--repo", str(self.repo.dir), "--base", self.base, "--candidate", self.previous,
-            "--previous", self.previous, "--since", "2026-01-01T00:00:00Z", "--out", str(self.out),
+            "--previous", self.previous, "--previous-base", self.base, "--since", "2026-01-01T00:00:00Z",
+            "--out", str(self.out),
         )
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Starting point confirmed", r.stdout)
@@ -169,10 +170,25 @@ class CollectDiffTests(unittest.TestCase):
         self.assertIn("isn't in this clone", r.stdout)
         self.assertIn("+Skip a pick with a Starting comment for the role", r.stdout)
 
-    def test_without_the_previous_base_the_packet_says_what_it_could_not_check(self):
+    def test_without_the_previous_base_the_full_diff_is_shown(self):
+        # Without the previous review's base, "the base is unchanged" can't be confirmed.
         r = self.collect("--previous", self.previous, "--since", "2026-01-01T00:00:00Z")
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Starting point not confirmed", r.stdout)
         self.assertIn("--previous-base", r.stdout)
+        self.assertIn(f"{self.base[:7]}...{self.candidate[:7]}", r.stdout)
+        self.assertIn("+Skip a pick with a Starting comment for the role", r.stdout)
+
+    def test_edit_times_match_whatever_the_repository_spelling(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import collect  # noqa: E402
+        record = {"comments": [{"url": "https://github.com/cli/cli/pull/9#issuecomment-1"}],
+                  "reviews": [{"id": "6113248670"}]}
+        times = {"https://github.com/cli/cli/pull/9#pullrequestreview-6113248670": "2026-11-30T14:23:35Z",
+                 "https://github.com/cli/cli/pull/9#issuecomment-1": "2026-11-30T15:00:00Z"}
+        collect.attach_edit_times(record, times, "CLI", "Cli", 9)  # the caller's spelling differs from GitHub's
+        self.assertEqual(record["reviews"][0]["lastEditedAt"], "2026-11-30T14:23:35Z")
+        self.assertEqual(record["comments"][0]["lastEditedAt"], "2026-11-30T15:00:00Z")
 
     def test_unconfirmed_starting_point_falls_back_to_the_full_diff(self):
         git(self.repo.dir, "checkout", "-q", "-b", "other", self.base)
@@ -360,7 +376,7 @@ class Pr29FixtureTests(unittest.TestCase):
         try:
             r = run_script(
                 COLLECT, "--repo", str(ROOT), "--base", PR29_BASE, "--candidate", PR29_CANDIDATE,
-                "--previous", PR29_PREVIOUS, "--verdict", PR29_VERDICT,
+                "--previous", PR29_PREVIOUS, "--previous-base", PR29_BASE, "--verdict", PR29_VERDICT,
                 "--pr", "Kcruickshanks/orca-baseline#29", "--issue", "Kcruickshanks/orca-baseline#28",
                 "--record-pr", f"Kcruickshanks/orca-baseline#29={FIXTURES / 'pr-29.json'}",
                 "--record-issue", f"Kcruickshanks/orca-baseline#28={FIXTURES / 'issue-28.json'}",
@@ -394,7 +410,14 @@ class FixtureBuilderTests(unittest.TestCase):
             hostile = work / "gitconfig"
             hostile.write_text("[i18n]\n\tcommitEncoding = ISO-8859-1\n[commit]\n\tgpgsign = true\n"
                                "[user]\n\tsigningkey = no-such-key\n", encoding="utf-8")
-            env = {"GIT_CONFIG_GLOBAL": str(hostile)}
+            xdg = work / "xdg"
+            (xdg / "git").mkdir(parents=True)
+            # The per-user attributes file Git reads by default, re-encoding Python files on staging.
+            (xdg / "git" / "attributes").write_text("*.py working-tree-encoding=ISO-8859-1\n", encoding="utf-8")
+            env = {"GIT_CONFIG_GLOBAL": str(hostile), "XDG_CONFIG_HOME": str(xdg),
+                   # Config passed through the environment, as `git -c` does for child processes.
+                   "GIT_CONFIG_PARAMETERS": "'i18n.commitencoding'='ISO-8859-1'",
+                   "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "i18n.commitEncoding", "GIT_CONFIG_VALUE_0": "ISO-8859-1"}
             for builder, ids in (("build_code_fixture.py", SMALL_IDS), ("build_large_fixture.py", LARGE_IDS)):
                 repo = work / builder
                 r = run_script(FIXTURE_BUILDERS / builder, str(repo), env=env, timeout=120)
@@ -549,15 +572,31 @@ class DeliverTests(unittest.TestCase):
         self.assertEqual(len(self.posts()), 2)
         self.assertIn("found after", r.stdout)
 
-    def test_a_failure_before_landing_is_retried_once(self):
+    def test_a_server_error_with_no_copy_found_is_uncertain_and_not_retried(self):
+        # A server error doesn't prove the write didn't happen, so the script doesn't post again.
         r = self.deliver("fail:1", "--pr", "acme/widgets#7")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["count"], 1)  # one POST only
+        self.assertIn("uncertain acme/widgets#7", r.stdout)
 
-    def test_a_target_that_keeps_failing_is_named_with_a_nonzero_exit(self):
+    def test_a_timeout_with_no_copy_found_is_uncertain_and_not_retried(self):
+        # The write may still land after the check, so an empty lookup isn't proof of absence.
+        r = self.deliver("timeout-without-landing:1", "--pr", "acme/widgets#7")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["count"], 1)
+        self.assertIn("uncertain acme/widgets#7", r.stdout)
+
+    def test_a_rejected_post_is_failed(self):
+        r = self.deliver("reject:1", "--pr", "acme/widgets#7")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.posts(), [])
+        self.assertIn("failed acme/widgets#7", r.stdout)
+        self.assertIn("422", r.stdout)
+
+    def test_a_target_that_fails_is_named_and_the_others_still_post(self):
         r = self.deliver("fail:always-on-gadgets", "--pr", "acme/widgets#7", "--pr", "acme/gadgets#3")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("failed acme/gadgets#3", r.stdout)
+        self.assertIn("uncertain acme/gadgets#3", r.stdout)
         self.assertEqual([p["endpoint"] for p in self.posts()], ["repos/acme/widgets/pulls/7/reviews"])
 
 

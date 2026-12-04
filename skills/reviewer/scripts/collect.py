@@ -141,11 +141,7 @@ class Records:
         data = json.loads(out.stdout)
         data["lastEditedAt"] = self.last_edited(owner, repo, number)
         # gh's views don't say when a comment or review was edited, so ask GraphQL for each one's edit time.
-        times = self.edit_times(owner, repo, number, kind)
-        for c in data.get("comments") or []:
-            c["lastEditedAt"] = times.get(c.get("url", ""))
-        for r in data.get("reviews") or []:
-            r["lastEditedAt"] = times.get(review_url(r, owner, repo, number))
+        attach_edit_times(data, self.edit_times(owner, repo, number, kind), owner, repo, number)
         return data
 
     @staticmethod
@@ -177,6 +173,16 @@ class Records:
                    "-F", f"n={number}", "--jq", ".data.repository.issueOrPullRequest.lastEditedAt"])
         text = out.stdout.strip()
         return text if out.returncode == 0 and text and text != "null" else None
+
+
+def attach_edit_times(record: dict, times: dict[str, str], owner: str, repo: str, number: int) -> None:
+    """Give each comment and review its edit time, matching URLs without regard to case, since GitHub
+    treats `CLI/cli` and `cli/cli` as the same repository."""
+    lowered = {url.lower(): stamp for url, stamp in times.items()}
+    for c in record.get("comments") or []:
+        c["lastEditedAt"] = lowered.get(c.get("url", "").lower())
+    for r in record.get("reviews") or []:
+        r["lastEditedAt"] = lowered.get(review_url(r, owner, repo, number).lower())
 
 
 def review_url(r: dict, owner: str, repo: str, number: int) -> str:
@@ -303,14 +309,14 @@ def main() -> int:
                 problems.append(f"previous {prev[:7]} is not an ancestor of candidate {cand[:7]}")
             if not (is_ancestor(repo, base, prev) and is_ancestor(repo, base, cand)):
                 problems.append(f"base {base[:7]} is not an ancestor of both the previous candidate and the candidate")
-        if a.previous_base and not prev_base:
+        if not a.previous_base:
+            problems.append("the previous review's base wasn't given (--previous-base), so the base can't be "
+                            "confirmed unchanged")
+        elif not prev_base:
             problems.append(f"the previous base {a.previous_base[:12]} isn't in this clone")
-        elif prev_base and prev_base != base:
+        elif prev_base != base:
             problems.append(f"the base changed from {prev_base[:7]} to {base[:7]} since the previous review")
         lines.append("=== Starting point ===\n")
-        if not a.previous_base:
-            lines.append("The previous review's base wasn't given (--previous-base), so only ancestry was checked; "
-                         "compare the Base in the two requests yourself.\n")
         if problems:
             lines.append("Starting point not confirmed: " + "; ".join(problems) + ". The diff below is the full "
                          f"{base[:7]}...{cand[:7]}; review it as the skill's fallback describes.\n")
@@ -321,7 +327,8 @@ def main() -> int:
         else:
             rng = f"{prev}..{cand}"
             lines.append(f"Starting point confirmed: {prev[:7]} is an ancestor of {cand[:7]}, and base {base[:7]} "
-                         f"is an ancestor of both. The diff below is the delta {prev[:7]}..{cand[:7]}.\n")
+                         f"is the previous review's base and an ancestor of both. The diff below is the delta "
+                         f"{prev[:7]}..{cand[:7]}.\n")
 
     since = None
     pr_data = [(ref, records.load(*ref, "pr")) for ref in prs]
