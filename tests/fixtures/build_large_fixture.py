@@ -475,10 +475,38 @@ QUOTES_C3 = (QUOTES
 FIX = {
     "shopcart/money.py": MONEY_C3,
     "shopcart/quotes.py": QUOTES_C3,
+    "shopcart/cart.py": (CART_C2
+                         .replace("from .money import Money\n", "from .money import RATES, Money\n")
+                         .replace("    def add(self, sku: str,",
+                                  "    def __post_init__(self) -> None:\n"
+                                  "        if self.currency not in RATES:\n"
+                                  '            raise ValueError(f"unknown currency {self.currency!r}")\n\n'
+                                  "    def add(self, sku: str,")),
+    "tests/test_cart.py": D('''\
+        import unittest
+
+        from shopcart.cart import Cart
+
+
+        class CartTests(unittest.TestCase):
+            def test_rejects_an_unsupported_currency(self):
+                with self.assertRaises(ValueError):
+                    Cart(currency="GBP")
+        '''),
+    "tests/test_checkout.py": TEST_CHECKOUT_C2.replace(
+        "    def test_empty_cart(self):",
+        "    def test_yen_cart_charges_whole_yen(self):\n"
+        '        c = Cart(currency="JPY")\n'
+        '        c.add("teapot", "2999")\n'
+        '        o = checkout(c, "NS", Decimal("1"))\n'
+        '        self.assertEqual((o.shipping, o.tax, o.total),\n'
+        '                         (Money(Decimal("753"), "JPY"), Money(Decimal("525"), "JPY"), Money(Decimal("4277"), "JPY")))\n\n'
+        "    def test_empty_cart(self):"),
     "tests/test_money.py": TEST_MONEY_C2.replace(
         "    def test_format(self):",
         "    def test_yen_rounds_to_whole_yen(self):\n"
-        '        self.assertEqual(Money(Decimal("1234.5"), "JPY").amount, Decimal("1235"))\n'
+        '        self.assertEqual(Money(Decimal("10.49"), "JPY").amount, Decimal("10"))\n'
+        '        self.assertEqual(Money(Decimal("10.50"), "JPY").amount, Decimal("11"))\n'
         '        self.assertEqual(str(Money(Decimal("1234.5"), "JPY")), "¥1,235")\n\n'
         "    def test_format(self):"),
     "tests/test_quotes.py": D('''\
