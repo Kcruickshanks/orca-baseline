@@ -17,7 +17,7 @@ Each role lists its model and reasoning effort. Whoever starts a session passes 
 
 - **Owner / Coordinator**: the human. Sets scope, picks the next task from the agents' ranking, and decides merges, including any new documents. Agents do not self-assign work. Shapes each task into a GitHub issue with a Claude session (`claude-opus-5-5`, high effort) running `coordinator`.
 - **Implementer**: Claude Code (`claude-opus-5-5`, xhigh effort) running `implementer`. Works one issue on a short-lived branch from `main`. One writer per task.
-- **Reviewer**: Codex (`gpt-6.2-astra`, xhigh effort) running `reviewer` in a fresh session with the base and candidate revisions. Reviews the exact diff against the issue and runs the checks this file requires on the candidate. It does not help design the change it reviews.
+- **Reviewer**: Codex (`gpt-6.2-astra`, xhigh effort) running `reviewer` in a fresh session with the base and candidate revisions. Reviews the exact diff against the issue and runs the checks this file requires on the candidate. It does not help design the change it reviews. For a code change whose behaviour tests can check, an issue may set `gpt-6.2-sol` (xhigh effort) instead: in #34's fixtures it reached the same verdicts for a quarter to a third of the quota, but it missed subtler findings, so keep the default for workflow rules, cross-cutting changes and anything risky.
 
 ## Sessions
 
