@@ -33,12 +33,20 @@ class ReviewCostTests(unittest.TestCase):
         rows = [
             {"type": "session_meta", "payload": {"cwd": "C:/work/review-pr-9-pass1"}},
             {"type": "turn_context", "payload": {"model": "m-1", "effort": "high"}},
-            {"type": "response_item", "payload": {"type": "custom_tool_call", "input": "git diff a..b; uv run deliver.py --help"}},
+            # A delivery that was rejected before it ran doesn't count as the first post...
+            {"type": "response_item", "payload": {"type": "custom_tool_call", "call_id": "c1",
+                                                  "input": "uv run deliver.py --report r.md --pr o/r#9"}},
             {"type": "token_usage_record", "payload": {"usage": usage(10_000, 4_000, 300, 100)}},
+            {"type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c1",
+                                                  "output": "error: the command was rejected"}},
             {"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": usage(10_000, 4_000, 300, 100)},
                                               "rate_limits": {"primary": {"used_percent": 10.0, "resets_at": 1}}}},
-            {"type": "response_item", "payload": {"type": "function_call", "arguments": "uv run \"C:/s/deliver.py\" --report r.md --pr o/r#9"}},
+            # ...the one that printed a posted URL does, even with the script path in a variable.
+            {"type": "response_item", "payload": {"type": "function_call", "call_id": "c2",
+                                                  "arguments": "$d = Join-Path $s 'deliver.py'\nuv run $d --report r.md --pr o/r#9"}},
             {"type": "token_usage_record", "payload": {"usage": usage(20_000, 18_000, 500, 200)}},
+            {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c2",
+                                                  "output": "posted o/r#9 https://github.com/o/r/pull/9#pullrequestreview-1"}},
             {"type": "token_usage_record", "payload": {"usage": usage(21_000, 20_000, 100, 0)}},
             {"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": usage(51_000, 42_000, 900, 300)},
                                               "rate_limits": {"primary": {"used_percent": 14.0, "resets_at": 1}}}},
@@ -68,6 +76,25 @@ class ReviewCostTests(unittest.TestCase):
         row = json.loads(run("--json", str(self.log)).stdout)[0]
         self.assertFalse(row["window_changed"])
         self.assertEqual(row["quota_points_displayed"], 4.0)
+
+    def test_a_read_of_reviews_is_not_a_post_and_a_background_delivery_is(self):
+        rows = [json.loads(l) for l in self.log.read_text(encoding="utf-8").splitlines()]
+        rows[2:2] = [  # before the rejected delivery: a read that prints review URLs
+            {"type": "response_item", "payload": {"type": "custom_tool_call", "call_id": "r1",
+                                                  "input": "gh api repos/o/r/pulls/9/reviews --jq '.[].html_url'"}},
+            {"type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "r1",
+                                                  "output": "https://github.com/o/r/pull/9#pullrequestreview-5"}},
+        ]
+        # The real delivery runs in the background, and its result arrives in a later call's output.
+        for r in rows:
+            if r["payload"].get("call_id") == "c2" and r["payload"]["type"] == "function_call_output":
+                r["payload"]["output"] = "Script running with cell ID 6"
+        rows.insert(len(rows) - 2, {"type": "response_item", "payload": {
+            "type": "function_call_output", "call_id": "poll",
+            "output": "posted o/r#9 https://github.com/o/r/pull/9#pullrequestreview-1"}})
+        self.log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        row = json.loads(run("--json", str(self.log)).stdout)[0]
+        self.assertEqual(row["post_to_end_requests"], 2)
 
     def test_prints_a_markdown_table(self):
         r = run(str(self.log))

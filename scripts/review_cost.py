@@ -35,15 +35,39 @@ import sys
 from pathlib import Path
 
 WEIGHTS = {"uncached": 0.084, "cached": 0.0071, "output": 0.92}  # points per 1,000 tokens
-# A verdict post: gh pr review, gh issue comment, a review created through gh api, or the
-# reviewer skill's delivery script actually delivering (reading its --help doesn't count).
-POST = re.compile(r"gh pr review\s+\d|gh issue comment\s+\d|/pulls/\d+/reviews\b.*event=|deliver\.py[\"']?[^\n`]*?--report")
+# A command that may post the verdict, confirmed only by its output (below): a command can be
+# rejected before it runs, and a script path can sit in a variable.
+MAY_POST = re.compile(r"deliver\.py|gh issue comment|gh pr review|/reviews\b")
+POSTED_URL = re.compile(r"https://github\.com/[^\s\"'\\]+#(?:issuecomment|pullrequestreview)-\d+")
+POSTED_LINE = re.compile(r"posted \S+ https://github\.com/[^\s\"'\\]+#(?:issuecomment|pullrequestreview)-\d+")
+RUNNING = "Script running with cell ID"  # the command went on in the background; its result comes later
+
+
+def output_text(output) -> str:
+    if isinstance(output, list):
+        output = "\n".join(str(x.get("text", "")) if isinstance(x, dict) else str(x) for x in output)
+    return str(output).replace("\\r\\n", "\n").replace("\\n", "\n")
+
+
+def confirms_post(command: str, output: str) -> bool:
+    """Whether a command wrote a post, by its output: the delivery script's `posted` line, the URL
+    gh prints for a new comment or review, or `gh pr review`'s silent success. A read that prints
+    review URLs isn't a post."""
+    if "deliver.py" in command and POSTED_LINE.search(output):
+        return True
+    if "gh issue comment" in command and POSTED_URL.search(output):
+        return True
+    if (re.search(r"/reviews\b", command) and re.search(r"-X\s*POST|--method\s+POST|event=", command)
+            and POSTED_URL.search(output)):
+        return True
+    return bool(re.search(r"gh pr review\s", command)) and bool(re.search(r"exit_code\"?:\s*0\b", output))
 
 
 def analyse(path: Path) -> dict:
     reqs: list[dict] = []
     first_post = None
-    pending_post = False
+    calls: dict[str, tuple[int, str]] = {}  # call id -> (the request that made the call, the command)
+    running: list[int] = []  # requests whose possible post went on in the background
     last_total = None
     readings: list[tuple[float, object]] = []
     model = effort = cwd = None
@@ -59,12 +83,23 @@ def analyse(path: Path) -> dict:
         elif kind == "turn_context":
             model, effort = p.get("model", model), p.get("effort", effort)
         elif kind == "response_item" and p.get("type") in ("custom_tool_call", "function_call"):
-            if first_post is None and POST.search(str(p.get("input") or p.get("arguments") or "")):
-                pending_post = True
+            command = str(p.get("input") or p.get("arguments") or "")
+            if MAY_POST.search(command):
+                calls[p.get("call_id", "")] = (len(reqs), command)  # its request's usage record comes next
+        elif kind == "response_item" and p.get("type") in ("custom_tool_call_output", "function_call_output"):
+            text = output_text(p.get("output"))
+            made = calls.get(p.get("call_id", ""))
+            posted_at = None
+            if made and confirms_post(made[1], text):
+                posted_at = made[0]
+            elif made and RUNNING in text:
+                running.append(made[0])
+            elif running and POSTED_LINE.search(text) or running and POSTED_URL.search(text) and not made:
+                posted_at = min(running)  # a background post's result, arriving in a later output
+            if posted_at is not None:
+                first_post = posted_at if first_post is None else min(first_post, posted_at)
         elif kind == "token_usage_record":
             reqs.append(p["usage"])
-            if pending_post and first_post is None:
-                first_post = len(reqs) - 1
         elif p.get("type") == "token_count" and p.get("info"):
             last_total = p["info"].get("total_token_usage")
             primary = (p.get("rate_limits") or {}).get("primary") or {}
