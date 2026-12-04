@@ -35,7 +35,9 @@ import sys
 from pathlib import Path
 
 WEIGHTS = {"uncached": 0.084, "cached": 0.0071, "output": 0.92}  # points per 1,000 tokens
-POST = re.compile(r"gh pr review\s+\d|gh issue comment\s+\d|/pulls/\d+/reviews\b.*event=|deliver\.py")
+# A verdict post: gh pr review, gh issue comment, a review created through gh api, or the
+# reviewer skill's delivery script actually delivering (reading its --help doesn't count).
+POST = re.compile(r"gh pr review\s+\d|gh issue comment\s+\d|/pulls/\d+/reviews\b.*event=|deliver\.py[\"']?[^\n`]*?--report")
 
 
 def analyse(path: Path) -> dict:

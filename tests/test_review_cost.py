@@ -33,11 +33,11 @@ class ReviewCostTests(unittest.TestCase):
         rows = [
             {"type": "session_meta", "payload": {"cwd": "C:/work/review-pr-9-pass1"}},
             {"type": "turn_context", "payload": {"model": "m-1", "effort": "high"}},
-            {"type": "response_item", "payload": {"type": "custom_tool_call", "input": "git diff a..b"}},
+            {"type": "response_item", "payload": {"type": "custom_tool_call", "input": "git diff a..b; uv run deliver.py --help"}},
             {"type": "token_usage_record", "payload": {"usage": usage(10_000, 4_000, 300, 100)}},
             {"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": usage(10_000, 4_000, 300, 100)},
                                               "rate_limits": {"primary": {"used_percent": 10.0, "resets_at": 1}}}},
-            {"type": "response_item", "payload": {"type": "function_call", "arguments": "uv run deliver.py --report r.md --pr o/r#9"}},
+            {"type": "response_item", "payload": {"type": "function_call", "arguments": "uv run \"C:/s/deliver.py\" --report r.md --pr o/r#9"}},
             {"type": "token_usage_record", "payload": {"usage": usage(20_000, 18_000, 500, 200)}},
             {"type": "token_usage_record", "payload": {"usage": usage(21_000, 20_000, 100, 0)}},
             {"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": usage(51_000, 42_000, 900, 300)},
