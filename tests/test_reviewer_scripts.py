@@ -143,6 +143,16 @@ class CollectDiffTests(unittest.TestCase):
         self.assertIn("+Merge only when the owner says so.", r.stdout)
         self.assertNotIn("+Skip a pick with a Starting comment for the role", r.stdout)
 
+    def test_an_unchanged_candidate_has_an_empty_delta(self):
+        r = run_script(
+            COLLECT, "--repo", str(self.repo.dir), "--base", self.base, "--candidate", self.previous,
+            "--previous", self.previous, "--since", "2026-01-01T00:00:00Z", "--out", str(self.out),
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Starting point confirmed", r.stdout)
+        self.assertIn("unchanged since the previous review", r.stdout)
+        self.assertNotIn("@@", r.stdout)
+
     def test_unconfirmed_starting_point_falls_back_to_the_full_diff(self):
         git(self.repo.dir, "checkout", "-q", "-b", "other", self.base)
         stray = self.repo.commit({"notes.txt": "b\n"}, "unrelated")
@@ -250,6 +260,30 @@ class CollectRecordTests(unittest.TestCase):
         # An earlier comment that was edited at some point is flagged, not reprinted.
         self.assertIn("issuecomment-4", r.stdout)
         self.assertNotIn("second line", r.stdout)
+
+    def test_a_verdict_on_a_companion_pull_request_is_found_and_its_copies_skipped(self):
+        # The request links the verdict on acme/widgets#7, while this run collects for acme/gadgets#3,
+        # whose own copy of the same verdict came a few seconds later.
+        companion = {
+            "title": "Gadgets", "body": "Companion body", "url": "https://github.com/acme/gadgets/pull/3",
+            "comments": [{"author": {"login": "owner"}, "body": "Gadgets note after the verdict",
+                          "createdAt": "2026-01-01T12:30:00Z", "url": "https://github.com/acme/gadgets/pull/3#issuecomment-5"}],
+            "reviews": [{"author": {"login": "owner"}, "body": "Verdict: CHANGES REQUESTED\nF1 ...",
+                         "submittedAt": "2026-01-01T11:00:06Z", "id": "PRR_x", "commit": {"oid": self.previous}}],
+        }
+        companion_file = self.files / "companion.json"
+        companion_file.write_text(json.dumps(companion), encoding="utf-8")
+        r = run_script(
+            COLLECT, "--repo", str(self.repo.dir), "--base", self.base, "--candidate", self.candidate,
+            "--previous", self.previous, "--verdict", "https://github.com/acme/widgets/pull/7#pullrequestreview-6173686335",
+            "--pr", "acme/gadgets#3", "--record-pr", f"acme/gadgets#3={companion_file}",
+            "--record-pr", f"acme/widgets#7={self.pr_file}", "--out", str(self.out),
+            env={"REVIEWER_GH": str(self.files / "no-such-gh")},
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Gadgets note after the verdict", r.stdout)
+        self.assertNotIn("Owner decision after the verdict", r.stdout)  # widgets#7 isn't collected here
+        self.assertEqual(r.stdout.count("Verdict: CHANGES REQUESTED"), 1)  # the copy is skipped
 
     def test_an_unknown_verdict_link_says_how_to_continue(self):
         r = self.collect("--previous", self.previous,

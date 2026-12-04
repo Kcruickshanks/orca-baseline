@@ -258,12 +258,14 @@ def main() -> int:
             problems.append(f"previous {prev[:7]} is not an ancestor of candidate {cand[:7]}")
         if not (is_ancestor(repo, base, prev) and is_ancestor(repo, base, cand)):
             problems.append(f"base {base[:7]} is not an ancestor of both the previous candidate and the candidate")
-        if prev == cand:
-            problems.append("the previous candidate and the candidate are the same commit")
         lines.append("=== Starting point ===\n")
         if problems:
             lines.append("Starting point not confirmed: " + "; ".join(problems) + ". The diff below is the full "
                          f"{base[:7]}...{cand[:7]}; review it as the skill's fallback describes.\n")
+        elif prev == cand:
+            rng = f"{prev}..{cand}"
+            lines.append(f"Starting point confirmed: the candidate {cand[:7]} is unchanged since the previous review, "
+                         "so the delta is empty.\n")
         else:
             rng = f"{prev}..{cand}"
             lines.append(f"Starting point confirmed: {prev[:7]} is an ancestor of {cand[:7]}, and base {base[:7]} "
@@ -281,6 +283,12 @@ def main() -> int:
             since = when(a.since)
         elif a.verdict:
             verdict = find_verdict(a.verdict, all_entries)
+            home = re.match(r"https?://github\.com/([^/]+)/([^/]+)/pull/(\d+)", a.verdict)
+            if not verdict and home:
+                # The verdict sits on a companion pull request: load that record just to find it.
+                ref = (home.group(1), home.group(2), int(home.group(3)))
+                if ref not in prs:
+                    verdict = find_verdict(a.verdict, entries(records.load(*ref, "pr"), *ref))
             if not verdict:
                 print(f"error: the previous verdict {a.verdict} isn't in the record of "
                       f"{', '.join(label(*r) for r in prs + ([issue] if issue else []))}; "
@@ -324,8 +332,8 @@ def main() -> int:
         later, flagged = [], []
         for e in all_entries:
             t = when(e["time"])
-            if verdict and e["url"] and e["url"] == verdict["url"]:
-                continue
+            if verdict and ((e["url"] and e["url"] == verdict["url"]) or e["body"].strip() == verdict["body"].strip()):
+                continue  # the verdict itself, or its copy on a companion pull request
             if t and t >= since:
                 later.append(e)
             elif e["edited"]:
