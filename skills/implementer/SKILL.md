@@ -232,7 +232,8 @@ Merge only when the owner tells you to. Then, in order:
 
    **Next up.** "Merge, go" starts the top pick, "merge, start <pick>" starts that pick if the block lists it, and a plain "merge" starts nothing more. The pick starts an implementer if its criteria are approved, or a coordinator if it needs shaping. Read its issue, or its tracking issue for an unfiled item, with the comments.
 
-   - **The issue is closed, or a `Starting` comment marks the pick as started** (`handoff` step 5): start nothing. If the comment names your workspace, this step was resumed after it began the start: report the result under the comment, or, if there's none, report the start as unconfirmed. Otherwise another session owns the pick; report that.
+   - **A `Starting` comment marks the pick as started** (`handoff` step 5), whether the issue is open or closed: start nothing. If the comment names your workspace, this step was resumed after it began the start: report the result under the comment, or, if there's none, report the start as unconfirmed. Otherwise another session owns the pick; report that.
+   - **The issue is closed, and no `Starting` comment marks the pick as started**: start nothing, and report that it closed, such as `Started: nothing, because #<n> is closed.` Don't say another session owns it, because nothing shows one does.
    - **Otherwise**: write the starter prompt as `handoff` step 3 describes, then record the start and launch the session with `handoff` step 5's record, commands and naming, such as `Implementer: #31 export-csv`, or `Coordinator: #18 item 3` for an unfiled item. Report any error the record step reports.
 5. Mark the workspace done: `orca worktree set --worktree <id> --workspace-status completed`, with the id from step 2.
 6. Report to the owner in this shape, with the workspace and branch the start's result names:
