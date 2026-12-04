@@ -13,10 +13,34 @@ You review one change with fresh eyes and decide whether it meets its contract. 
 
 The writer is too close to the work to see everything. An independent reviewer catches what they missed, and the review leaves a record of what was checked. If you helped design or write this change, say so and stop, because the review would not be independent.
 
+## Read only what each step needs
+
+Each model request re-sends everything the session holds, so whatever you read is paid for again on every later request. On every pass:
+
+- Don't re-read a file that's already in the session's context, such as an AGENTS.md your agent tool loaded at the start.
+- Batch independent reads and checks into as few requests as you can, such as several commands in one call.
+- On a re-review, read changed files at the delta's hunks and at the sections the restatement check names, not whole, unless you widen the review.
+
 ## 1. Load the contract
 
 - Read AGENTS.md and the README it points to for the verification commands, supported hosts and data rules. Check the Roles section: confirm that you are the reviewer for this project. If the project has no Roles section, ask whoever requested the review. Skim the decision log so you can tell a deliberate choice from a regression.
 - Read the review request, including its review history on a re-review. With a pull request, run `gh pr view <N> --json title,body,comments,reviews` and `gh issue view <issue> --json title,body,comments`. The plain views leave out the comments and reviews, which is where scope changes, review requests and earlier verdicts are recorded. The acceptance criteria are the bar. With no issue, use the acceptance criteria the owner or coordinator supplied.
+- On a re-review, read the record since the last verdict in place of those full views, because pass 1 read the whole record and its verdict carries what it found. Read:
+  - the review request;
+  - the verdict the request links as the previous one;
+  - everything posted on each pull request and the issue after that verdict, which is where new owner decisions and scope changes appear;
+  - the items under "Changed outside Git";
+  - the acceptance criteria.
+
+  The previous verdict's link ends in its review id, which gives its time, and the time filters the rest:
+
+  ```sh
+  gh api repos/<owner>/<repo>/pulls/<N>/reviews/<review id> --jq '.submitted_at, .body'
+  gh pr view <N> --json comments,reviews --jq '[.comments[], .reviews[]] | map(select((.createdAt // .submittedAt) > "<verdict time>")) | sort_by(.createdAt // .submittedAt)'
+  gh issue view <issue> --json body,comments --jq '.body, [.comments[] | select(.createdAt > "<verdict time>")]'
+  ```
+
+  Read the earlier conversation, earlier requests and long contract comments only when a finding, a criterion you re-check or an unconfirmed starting point needs them, such as a previous verdict that doesn't name the candidate it reviewed. Likewise, read the README at the sections the verification, a re-checked criterion or a finding needs.
 - Note the base and the candidate. With a pull request, the base is where `main` was and the candidate is its head. Without one, use what the request names: a base revision compared with a working tree, or an empty base for a new repo.
 - Note the supported setup: what AGENTS.md, the README and the issue document (the hosts, how the project is installed and run, and the inputs it accepts), plus what the existing code already guarantees. Step 4 judges each finding against it.
 
@@ -77,13 +101,15 @@ On a re-review, fill in Checked as the Re-reviews section says instead of one li
 
 APPROVE means every criterion is met and the required verification passed. A finding is blocking only if it breaks a criterion or is a real correctness or data-safety problem, and step 4 keeps it blocking. Findings listed under "Outside the supported setup" don't prevent an APPROVE.
 
-Deliver the report to each place the request names:
+Write the report once, to a file, and deliver it to each place the request names:
 
-- **A pull request**: post a comment review. Agents usually work under the owner's GitHub account, and GitHub doesn't let an account approve or request changes on its own pull request, so `--approve` and `--request-changes` fail. The owner reads the verdict and decides the merge.
+- **Pull requests**: post the file as a comment review on every pull request the request names, in one call, with one command per pull request. Agents usually work under the owner's GitHub account, and GitHub doesn't let an account approve or request changes on its own pull request, so those reviews fail. The owner reads the verdict and decides the merge.
 
   ```sh
-  gh pr review <N> --comment --body-file <review.md>
+  gh api repos/<owner>/<repo>/pulls/<N>/reviews -f event=COMMENT -F body=@<review.md> --jq .html_url
   ```
+
+  A command that exits 0 and prints its review's URL has posted, so confirm each post from that call's output, and don't read the reviews or the file back. If a command fails, post that one again.
 
 - **Whoever dispatched you**, such as the implementer: return the same report through the channel you were given, such as your final worker report. With no pull request, give it to the owner or coordinator to route.
 
