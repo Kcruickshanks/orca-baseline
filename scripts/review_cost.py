@@ -35,12 +35,23 @@ import sys
 from pathlib import Path
 
 WEIGHTS = {"uncached": 0.084, "cached": 0.0071, "output": 0.92}  # points per 1,000 tokens
-# A command that may post the verdict, confirmed only by its output (below): a command can be
-# rejected before it runs, and a script path can sit in a variable.
-MAY_POST = re.compile(r"deliver\.py|gh issue comment|gh pr review|/reviews\b")
 POSTED_URL = re.compile(r"https://github\.com/[^\s\"'\\]+#(?:issuecomment|pullrequestreview)-\d+")
 POSTED_LINE = re.compile(r"posted \S+ https://github\.com/[^\s\"'\\]+#(?:issuecomment|pullrequestreview)-\d+")
-RUNNING = "Script running with cell ID"  # the command went on in the background; its result comes later
+RUNNING = re.compile(r"Script running with cell ID (\d+)")  # it went on in the background; a wait returns it
+WAIT_CELL = re.compile(r"\"cell_id\"\s*:\s*\"?(\d+)")
+
+
+def may_post(command: str) -> bool:
+    """Whether a command writes a verdict post: the delivery script delivering, `gh issue comment` or
+    `gh pr review` on a number or URL, or a POST to a comments or reviews endpoint. Reading help
+    doesn't count. Whether it actually posted is decided by its output."""
+    if re.search(r"(?:--help|\s-h)(?:\s|$|[`'\"])", command):
+        return False
+    return bool(("deliver.py" in command and "--report" in command)
+                or re.search(r"gh issue comment\s+[#\w/:.-]*\d", command)
+                or re.search(r"gh pr review\s+[#\w/:.-]*\d", command)
+                or (re.search(r"/(?:reviews|comments)\b", command)
+                    and re.search(r"-X\s*POST|--method\s+POST|event=", command)))
 
 
 def output_text(output) -> str:
@@ -67,7 +78,8 @@ def analyse(path: Path) -> dict:
     reqs: list[dict] = []
     first_post = None
     calls: dict[str, tuple[int, str]] = {}  # call id -> (the request that made the call, the command)
-    running: list[int] = []  # requests whose possible post went on in the background
+    cells: dict[str, tuple[int, str]] = {}  # background cell id -> the call that started it
+    waits: dict[str, str] = {}  # call id of a wait -> the cell it waits for
     last_total = None
     readings: list[tuple[float, object]] = []
     model = effort = cwd = None
@@ -84,20 +96,22 @@ def analyse(path: Path) -> dict:
             model, effort = p.get("model", model), p.get("effort", effort)
         elif kind == "response_item" and p.get("type") in ("custom_tool_call", "function_call"):
             command = str(p.get("input") or p.get("arguments") or "")
-            if MAY_POST.search(command):
-                calls[p.get("call_id", "")] = (len(reqs), command)  # its request's usage record comes next
+            cid = p.get("call_id", "")
+            if may_post(command):
+                calls[cid] = (len(reqs), command)  # its request's usage record comes next
+            elif p.get("name") == "wait" and WAIT_CELL.search(command):
+                waits[cid] = WAIT_CELL.search(command).group(1)
         elif kind == "response_item" and p.get("type") in ("custom_tool_call_output", "function_call_output"):
             text = output_text(p.get("output"))
-            made = calls.get(p.get("call_id", ""))
-            posted_at = None
-            if made and confirms_post(made[1], text):
-                posted_at = made[0]
-            elif made and RUNNING in text:
-                running.append(made[0])
-            elif running and POSTED_LINE.search(text) or running and POSTED_URL.search(text) and not made:
-                posted_at = min(running)  # a background post's result, arriving in a later output
-            if posted_at is not None:
-                first_post = posted_at if first_post is None else min(first_post, posted_at)
+            cid = p.get("call_id", "")
+            made = calls.get(cid)
+            if cid in waits:
+                made = cells.get(waits[cid])  # the result of a background call, matched by its cell
+            started = RUNNING.search(text)
+            if made and started:
+                cells[started.group(1)] = made
+            elif made and confirms_post(made[1], text):
+                first_post = made[0] if first_post is None else min(first_post, made[0])
         elif kind == "token_usage_record":
             reqs.append(p["usage"])
         elif p.get("type") == "token_count" and p.get("info"):
