@@ -382,7 +382,7 @@ SMALL_IDS = {"main": "29500e1dea048a4fb8ad1b5ab6072cca27de9118",
 LARGE_IDS = {"main": "a019375f76bfe3a3fbe11fbd8b99bf67e7c8e754",
              "discount-fractions": "22c72c5589e64f37945b38705e02978d18814568",
              "multi-currency": "43a47fb682cf65098265df2c9beaa4aa4ad5309d",
-             "multi-currency-fix": "7a1fd895842386b37ee47c2f67dc11f3d4a5ce72"}
+             "multi-currency-fix": "1c10054ad81a06ee5da8db76541e61ae903fe646"}
 
 
 class FixtureBuilderTests(unittest.TestCase):

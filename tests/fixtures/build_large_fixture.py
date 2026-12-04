@@ -478,7 +478,7 @@ FIX = {
     "shopcart/quotes.py": QUOTES_C3,
     "shopcart/cart.py": (CART_C2
                          .replace("from .money import Money\nfrom .pricing import line_total\n",
-                                  "from .money import RATES, Money\n")
+                                  "from .money import RATES, Money, round_to_unit\n")
                          .replace("    def add(self, sku: str,",
                                   "    def __setattr__(self, name: str, value) -> None:\n"
                                   '        if name == "currency" and value not in RATES:\n'
@@ -489,12 +489,13 @@ FIX = {
                                   '        return Money(sum((line_total(i.unit_price, i.quantity) for i in self.items), Decimal("0")),\n'
                                   "                     self.currency)\n",
                                   "    def subtotal(self) -> Money:\n"
-                                  '        """The total, rounded once to the currency\'s smallest unit rather than line by line to cents."""\n'
+                                  '        """Each line rounded to the currency\'s smallest unit, then added: cents for dollars, as before,\n'
+                                  '        and whole yen without rounding to cents first."""\n'
                                   '        total = Decimal("0")\n'
                                   "        for i in self.items:\n"
                                   "            if i.quantity < 0:\n"
                                   "                raise ValueError(\"a quantity can't be negative\")\n"
-                                  "            total += i.unit_price * i.quantity\n"
+                                  "            total += round_to_unit(i.unit_price * i.quantity, self.currency)\n"
                                   "        return Money(total, self.currency)\n")),
     "tests/test_cart.py": D('''\
         import unittest
@@ -518,6 +519,12 @@ FIX = {
                 c = Cart(currency="JPY")
                 c.add("sweet", "10.495")
                 self.assertEqual(c.subtotal(), Money(Decimal("10"), "JPY"))
+
+            def test_dollar_lines_still_round_to_cents_one_by_one(self):
+                c = Cart()
+                c.add("clip", "1.005")
+                c.add("pin", "1.005")
+                self.assertEqual(c.subtotal(), Money(Decimal("2.02")))
         '''),
     "tests/test_checkout.py": TEST_CHECKOUT_C2.replace(
         "    def test_empty_cart(self):",
