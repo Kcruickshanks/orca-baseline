@@ -153,6 +153,27 @@ class CollectDiffTests(unittest.TestCase):
         self.assertIn("unchanged since the previous review", r.stdout)
         self.assertNotIn("@@", r.stdout)
 
+    def test_a_changed_base_falls_back_to_the_full_diff(self):
+        # The previous review was against an older base; ancestry alone would still look fine.
+        r = self.collect("--previous", self.previous, "--previous-base", self.previous, "--since", "2026-01-01T00:00:00Z")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Starting point not confirmed", r.stdout)
+        self.assertIn("the base changed", r.stdout)
+        self.assertIn(f"{self.base[:7]}...{self.candidate[:7]}", r.stdout)
+
+    def test_a_missing_previous_commit_falls_back_instead_of_failing(self):
+        r = self.collect("--previous", "0123456789abcdef0123456789abcdef01234567", "--previous-base", self.base,
+                         "--since", "2026-01-01T00:00:00Z")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Starting point not confirmed", r.stdout)
+        self.assertIn("isn't in this clone", r.stdout)
+        self.assertIn("+Skip a pick with a Starting comment for the role", r.stdout)
+
+    def test_without_the_previous_base_the_packet_says_what_it_could_not_check(self):
+        r = self.collect("--previous", self.previous, "--since", "2026-01-01T00:00:00Z")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--previous-base", r.stdout)
+
     def test_unconfirmed_starting_point_falls_back_to_the_full_diff(self):
         git(self.repo.dir, "checkout", "-q", "-b", "other", self.base)
         stray = self.repo.commit({"notes.txt": "b\n"}, "unrelated")
@@ -168,15 +189,18 @@ class CollectDiffTests(unittest.TestCase):
         self.base = self.repo.commit(big, "big base")
         changed = {k: v.replace("return 7\n", "return 70\n").replace("return 31\n", "return 310\n") for k, v in big.items()}
         self.candidate = self.repo.commit(changed, "big change")
-        r = self.collect("--max-diff-lines", "60")
+        r = self.collect("--max-diff-lines", "20")  # both the context diff and the plain diff exceed it
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("over the 60-line cap", r.stdout)
+        self.assertIn("over the 20-line cap", r.stdout)
         self.assertIn("src/mod0.py", r.stdout)  # the index names every file
         self.assertIn("src/mod5.py", r.stdout)
         full = self.out.with_suffix(".md.diff")
         self.assertTrue(full.exists())
         self.assertIn(str(full), r.stdout)
         self.assertIn("+    return 310", full.read_text(encoding="utf-8"))
+        # Every changed line still shows in the packet, in the plain diff.
+        self.assertEqual(r.stdout.count("+    return 310"), 6)
+        self.assertEqual(r.stdout.count("+    return 70"), 6)
 
     def test_python_hunks_show_the_whole_function(self):
         code = "def a():\n    x = 1\n    y = 2\n    z = 3\n    w = 4\n    return x\n\n\ndef b():\n    return 2\n"
@@ -284,6 +308,32 @@ class CollectRecordTests(unittest.TestCase):
         self.assertIn("Gadgets note after the verdict", r.stdout)
         self.assertNotIn("Owner decision after the verdict", r.stdout)  # widgets#7 isn't collected here
         self.assertEqual(r.stdout.count("Verdict: CHANGES REQUESTED"), 1)  # the copy is skipped
+
+    def test_edits_at_or_after_the_verdict_are_shown(self):
+        pr = json.loads(self.pr_file.read_text(encoding="utf-8"))
+        pr["lastEditedAt"] = "2026-01-01T11:00:00Z"  # the verdict's own second
+        pr["comments"][3]["lastEditedAt"] = "2026-01-01T13:00:00Z"  # an old comment changed afterwards
+        pr["reviews"].append({"author": {"login": "owner"}, "body": "Older review, rewritten later",
+                              "submittedAt": "2026-01-01T09:30:00Z", "id": "PRR_old", "state": "COMMENTED",
+                              "includesCreatedEdit": False, "lastEditedAt": "2026-01-01T12:30:00Z",
+                              "url": "https://github.com/acme/widgets/pull/7#pullrequestreview-77"})
+        self.pr_file.write_text(json.dumps(pr), encoding="utf-8")
+        r = self.collect("--previous", self.previous,
+                         "--verdict", "https://github.com/acme/widgets/pull/7#pullrequestreview-6173686335")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("PR body text", r.stdout)  # edited at the verdict's second, so shown
+        self.assertIn("Edited old note\nsecond line", r.stdout)  # shown in full, not just flagged
+        self.assertIn("Older review, rewritten later", r.stdout)  # includesCreatedEdit said false
+        self.assertIn("edited after the verdict", r.stdout)
+
+    def test_a_review_shows_its_state(self):
+        pr = json.loads(self.pr_file.read_text(encoding="utf-8"))
+        pr["reviews"] = [{"author": {"login": "owner"}, "body": "", "submittedAt": "2026-01-01T11:00:00Z",
+                          "id": "PRR_a", "state": "APPROVED", "commit": {"oid": self.candidate}}]
+        self.pr_file.write_text(json.dumps(pr), encoding="utf-8")
+        r = self.collect()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Review (APPROVED) by owner", r.stdout)
 
     def test_an_unknown_verdict_link_says_how_to_continue(self):
         r = self.collect("--previous", self.previous,

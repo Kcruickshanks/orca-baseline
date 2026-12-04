@@ -38,11 +38,11 @@ A large change earns more calls, and there's no ceiling. Within each call:
     --pr <N> --issue <issue>
   ```
 
-  On a re-review, add `--previous <previous candidate> --verdict <link to the previous verdict>`; `--help` lists the other options. Read the packet whole, in the output of the call that runs it. The packet holds the starting-point checks, the issue, the record and the diff. On pass 1 the record is everything: each pull request's body, comments and reviews, and the issue's comments, which is where scope changes, review requests and earlier verdicts are recorded. The acceptance criteria are the bar. With no issue, use the acceptance criteria the owner or coordinator supplied.
+  On a re-review, add `--previous <previous candidate> --previous-base <its base> --verdict <link to the previous verdict>`, from the request's Previous candidate and Review history; `--help` lists the other options. Read the packet whole, in the output of the call that runs it. The packet holds the starting-point checks, the issue, the record and the diff. On pass 1 the record is everything: each pull request's body, comments and reviews, and the issue's comments, which is where scope changes, review requests and earlier verdicts are recorded. The acceptance criteria are the bar. With no issue, use the acceptance criteria the owner or coordinator supplied.
 - On a re-review, the packet holds the record since the last verdict instead, because pass 1 read the whole record and its verdict carries what it found:
   - the verdict the request links as the previous one;
-  - everything posted on each pull request and the issue after that verdict, which is where new owner decisions and scope changes appear;
-  - each pull request's body unless it's unchanged since that verdict, and links to earlier comments that were edited;
+  - everything posted or edited on each pull request and the issue at or after that verdict, which is where new owner decisions and scope changes appear;
+  - each pull request's body unless it's unchanged since that verdict, and links to earlier comments edited at a time the collector can't tell;
   - the issue, with its acceptance criteria.
 
   Read the items under "Changed outside Git" as well. Read the earlier conversation, earlier requests and long contract comments only when a finding, a criterion you re-check or an unconfirmed starting point needs them, such as a previous verdict that doesn't name the candidate it reviewed. Likewise, read the README at the sections the verification, a re-checked criterion or a finding needs.

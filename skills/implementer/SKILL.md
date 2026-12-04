@@ -97,7 +97,7 @@ Hand the request to the owner instead only for a major reason:
 ## Review request
 - Change: <pull request link, or repo path and branch if uncommitted>
 - Base: <revision, or "empty" for a new repo>   Candidate: <revision, or "working tree">
-- Previous candidate: <re-reviews only: the Candidate of the request that the last verdict answered>
+- Previous candidate: <re-reviews only: the Candidate of the request that the last verdict answered, and that request's Base>
 - Contract: <issue link, or the acceptance criteria if there is no issue>
 - Verification: <commands, and which ones you ran on which host>
 - Self-check: <each changed behavioural assumption with the outcome you observed, and each place that restates or depends on what changed, with what it now does; on a re-review, you may point to the responses in Review history instead of repeating them>

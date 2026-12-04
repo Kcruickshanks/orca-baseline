@@ -6,27 +6,31 @@
 The packet holds, in order:
 
 - the revisions and, on a re-review, whether the starting point holds: the
-  previous candidate is an ancestor of the candidate, and the base is an
-  ancestor of both;
+  previous candidate is in this clone and is an ancestor of the candidate,
+  the base is an ancestor of both, and the base is the one the previous
+  review had (--previous-base);
 - the contract: the issue's body, which holds the acceptance criteria;
-- the record: on pass 1, each pull request's body, comments and reviews and
-  the issue's comments; on a re-review, the previous verdict and everything
-  posted after it, with earlier comments that were edited listed by link;
+- the record: on pass 1, each pull request's body, comments and reviews (with
+  each review's state) and the issue's comments; on a re-review, the previous
+  verdict and everything posted or edited at or after it, using GitHub's edit
+  times, with any earlier comment edited at an unknown time listed by link;
 - the diff, each hunk with its whole enclosing section or function
   (`git diff -W`). A re-review shows previous..candidate once its starting
   point holds, and base...candidate otherwise. Over the size cap, the packet
-  shows the plain diff (or only an index) and saves the full diff to a file.
+  shows an index of the hunks and the plain diff, which keeps every change,
+  and saves the full diff to a file.
 
 Run it once per repository the request names. It prints the packet and saves
 a copy (--out). Records normally come from `gh`; --record-pr and --record-issue
 read the same JSON (`gh pr view --json title,body,url,comments,reviews`,
-`gh issue view --json title,body,url,comments`) from files instead.
+`gh issue view --json title,body,url,comments`, optionally with each item's
+`lastEditedAt`) from files instead.
 
 Example, a re-review:
 
     uv run collect.py --repo . --base <base> --candidate <candidate> \\
-      --previous <previous candidate> --verdict <link to the previous verdict> \\
-      --pr 29 --issue 28
+      --previous <previous candidate> --previous-base <its base> \\
+      --verdict <link to the previous verdict> --pr 29 --issue 28
 """
 
 from __future__ import annotations
@@ -136,7 +140,32 @@ class Records:
             raise SystemExit(f"error: gh {sub} view {key}: {out.stderr.strip()}")
         data = json.loads(out.stdout)
         data["lastEditedAt"] = self.last_edited(owner, repo, number)
+        # gh's views don't say when a comment or review was edited, so ask GraphQL for each one's edit time.
+        times = self.edit_times(owner, repo, number, kind)
+        for c in data.get("comments") or []:
+            c["lastEditedAt"] = times.get(c.get("url", ""))
+        for r in data.get("reviews") or []:
+            r["lastEditedAt"] = times.get(review_url(r, owner, repo, number))
         return data
+
+    @staticmethod
+    def edit_times(owner: str, repo: str, number: int, kind: str) -> dict[str, str]:
+        node = "pullRequest" if kind == "pr" else "issue"
+        times: dict[str, str] = {}
+        for conn in ("comments", "reviews") if kind == "pr" else ("comments",):
+            query = (f"query($o:String!,$r:String!,$n:Int!,$endCursor:String){{repository(owner:$o,name:$r)"
+                     f"{{{node}(number:$n){{{conn}(first:100,after:$endCursor){{nodes{{url lastEditedAt}}"
+                     f"pageInfo{{hasNextPage endCursor}}}}}}}}}}")
+            out = run([*gh_command(), "api", "graphql", "--paginate", "-f", f"query={query}", "-F", f"o={owner}",
+                       "-F", f"r={repo}", "-F", f"n={number}", "--jq",
+                       f".data.repository.{node}.{conn}.nodes[] | select(.lastEditedAt != null) "
+                       "| [.url, .lastEditedAt] | @tsv"])
+            if out.returncode != 0:
+                raise SystemExit(f"error: reading edit times for {label(owner, repo, number)}: {out.stderr.strip()}")
+            for line in out.stdout.splitlines():
+                url, _, stamp = line.partition("\t")
+                times[url] = stamp
+        return times
 
     @staticmethod
     def last_edited(owner: str, repo: str, number: int) -> str | None:
@@ -150,24 +179,32 @@ class Records:
         return text if out.returncode == 0 and text and text != "null" else None
 
 
+def review_url(r: dict, owner: str, repo: str, number: int) -> str:
+    if r.get("url"):
+        return r["url"]
+    db = review_db_id(r.get("id"))
+    return f"https://github.com/{owner}/{repo}/pull/{number}#pullrequestreview-{db}" if db else ""
+
+
 def entries(record: dict, owner: str, repo: str, number: int) -> list[dict]:
     """Comments and reviews as one list, oldest first."""
     items = []
     for c in record.get("comments") or []:
         items.append({"kind": "comment", "author": (c.get("author") or {}).get("login", "?"), "time": c.get("createdAt"),
-                      "url": c.get("url", ""), "body": c.get("body", ""), "edited": bool(c.get("includesCreatedEdit"))})
+                      "url": c.get("url", ""), "body": c.get("body", ""), "edited": bool(c.get("includesCreatedEdit")),
+                      "edited_at": c.get("lastEditedAt")})
     for r in record.get("reviews") or []:
-        db = review_db_id(r.get("id"))
-        url = f"https://github.com/{owner}/{repo}/pull/{number}#pullrequestreview-{db}" if db else ""
         commit = (r.get("commit") or {}).get("oid", "")
         items.append({"kind": "review", "author": (r.get("author") or {}).get("login", "?"), "time": r.get("submittedAt"),
-                      "url": url, "body": r.get("body", ""), "edited": bool(r.get("includesCreatedEdit")),
-                      "commit": commit})
+                      "url": review_url(r, owner, repo, number), "body": r.get("body", ""),
+                      "edited": bool(r.get("includesCreatedEdit")), "edited_at": r.get("lastEditedAt"),
+                      "commit": commit, "state": r.get("state", "")})
     return sorted(items, key=lambda e: e["time"] or "")
 
 
 def heading(e: dict, note: str = "") -> str:
-    what = "Review" if e["kind"] == "review" else "Comment"
+    what = f"Review ({e['state']})" if e["kind"] == "review" and e.get("state") else \
+        "Review" if e["kind"] == "review" else "Comment"
     at = f" on {e['commit'][:7]}" if e.get("commit") else ""
     return f"--- {what} by {e['author']}, {e['time']}{at}{note}\n{e['url']}\n"
 
@@ -199,20 +236,15 @@ def diff_section(repo: Path, rng: str, out: Path, cap: int) -> str:
             elif line.startswith("@@"):
                 index.append(f"- {current}: {line}")
         plain = git(repo, *base, "-U3", rng)
-        parts = [
+        return "".join([
             stat,
             f"The diff with whole sections and functions is {whole.count(chr(10))} lines, over the {cap}-line cap. "
-            f"It's saved in full at {full}; read the ranges you need from it. Hunks, with the section or function "
+            f"It's saved in full at {full}; read the sections you need from it. Hunks, with the section or function "
             "each sits in:\n",
             "\n".join(index) + "\n",
-        ]
-        if plain.count("\n") <= cap:
-            parts.append(f"\nThe plain diff (three lines of context):\n\n```diff\n{plain}```\n")
-        else:
-            plain_file = Path(f"{out}.U3.diff")
-            plain_file.write_text(plain, encoding="utf-8", newline=LF)
-            parts.append(f"\nThe plain diff is over the cap too; it's saved at {plain_file}.\n")
-        return "".join(parts)
+            # Every changed line stays in the packet, whatever the size.
+            f"\nThe plain diff (three lines of context), with every change:\n\n```diff\n{plain}```\n",
+        ])
     finally:
         Path(attributes).unlink(missing_ok=True)
 
@@ -224,6 +256,7 @@ def main() -> int:
     p.add_argument("--base", required=True, help="the base revision the request names")
     p.add_argument("--candidate", required=True, help="the candidate revision")
     p.add_argument("--previous", help="re-reviews: the previous reviewed candidate")
+    p.add_argument("--previous-base", help="re-reviews: the base of the request the previous verdict answered")
     p.add_argument("--verdict", help="re-reviews: the link to the previous verdict")
     p.add_argument("--since", help="re-reviews: the previous verdict's time, in place of --verdict")
     p.add_argument("--pr", action="append", default=[], help="a pull request: N, owner/repo#N or its URL (repeatable)")
@@ -238,7 +271,15 @@ def main() -> int:
     slug = repo_slug(repo)
     cand = git(repo, "rev-parse", "--verify", f"{a.candidate}^{{commit}}").strip()
     base = git(repo, "rev-parse", "--verify", f"{a.base}^{{commit}}").strip()
-    prev = git(repo, "rev-parse", "--verify", f"{a.previous}^{{commit}}").strip() if a.previous else None
+    rereview = bool(a.previous)
+
+    def resolve(rev: str | None) -> str | None:
+        if not rev:
+            return None
+        found = run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"])
+        return found.stdout.strip() if found.returncode == 0 else None
+
+    prev, prev_base = resolve(a.previous), resolve(a.previous_base)
     out = a.out or Path(tempfile.gettempdir()) / f"review-packet-{cand[:7]}.md"
     files: dict[str, Path] = {}
     for spec in a.record_pr + a.record_issue:
@@ -248,17 +289,28 @@ def main() -> int:
     prs = [parse_ref(r, slug) for r in a.pr]
     issue = parse_ref(a.issue, slug) if a.issue else None
 
-    lines = [f"# Review packet: {'Re-review' if prev else 'Pass 1'}{f' ({slug})' if slug else ''}\n",
-             f"Base {base[:7]} · Candidate {cand[:7]}" + (f" · Previous {prev[:7]}" if prev else "") + "\n"]
+    lines = [f"# Review packet: {'Re-review' if rereview else 'Pass 1'}{f' ({slug})' if slug else ''}\n",
+             f"Base {base[:7]} · Candidate {cand[:7]}" + (f" · Previous {(prev or a.previous)[:7]}" if rereview else "")
+             + "\n"]
 
     rng = f"{base}...{cand}"
-    if prev:
+    if rereview:
         problems = []
-        if not is_ancestor(repo, prev, cand):
-            problems.append(f"previous {prev[:7]} is not an ancestor of candidate {cand[:7]}")
-        if not (is_ancestor(repo, base, prev) and is_ancestor(repo, base, cand)):
-            problems.append(f"base {base[:7]} is not an ancestor of both the previous candidate and the candidate")
+        if not prev:
+            problems.append(f"previous {a.previous[:12]} isn't in this clone (fetch it, or it was force-pushed away)")
+        else:
+            if not is_ancestor(repo, prev, cand):
+                problems.append(f"previous {prev[:7]} is not an ancestor of candidate {cand[:7]}")
+            if not (is_ancestor(repo, base, prev) and is_ancestor(repo, base, cand)):
+                problems.append(f"base {base[:7]} is not an ancestor of both the previous candidate and the candidate")
+        if a.previous_base and not prev_base:
+            problems.append(f"the previous base {a.previous_base[:12]} isn't in this clone")
+        elif prev_base and prev_base != base:
+            problems.append(f"the base changed from {prev_base[:7]} to {base[:7]} since the previous review")
         lines.append("=== Starting point ===\n")
+        if not a.previous_base:
+            lines.append("The previous review's base wasn't given (--previous-base), so only ancestry was checked; "
+                         "compare the Base in the two requests yourself.\n")
         if problems:
             lines.append("Starting point not confirmed: " + "; ".join(problems) + ". The diff below is the full "
                          f"{base[:7]}...{cand[:7]}; review it as the skill's fallback describes.\n")
@@ -278,7 +330,7 @@ def main() -> int:
     if issue_data:
         all_entries += entries(issue_data, *issue)
     verdict = None
-    if prev and (prs or issue):
+    if rereview and (prs or issue):
         if a.since:
             since = when(a.since)
         elif a.verdict:
@@ -324,25 +376,27 @@ def main() -> int:
             lines.append("--- The previous verdict\n" + heading(verdict) + verdict["body"].strip() + "\n")
         for ref, d in pr_data:
             edited = when(d.get("lastEditedAt"))
-            if edited and edited <= since:
+            if edited and edited < since:
                 lines.append(f"--- Pull request {label(*ref)}: body unchanged since the verdict (not shown)\n")
             else:
-                why = "edited after the verdict" if edited else "its last edit time isn't known"
+                why = "edited at or after the verdict" if edited else "its last edit time isn't known"
                 lines.append(f"--- Pull request {label(*ref)} body ({why})\n" + (d.get("body") or "").strip() + "\n")
         later, flagged = [], []
         for e in all_entries:
-            t = when(e["time"])
+            t, edited_at = when(e["time"]), when(e.get("edited_at"))
             if verdict and ((e["url"] and e["url"] == verdict["url"]) or e["body"].strip() == verdict["body"].strip()):
                 continue  # the verdict itself, or its copy on a companion pull request
             if t and t >= since:
-                later.append(e)
-            elif e["edited"]:
+                later.append((e, ""))
+            elif edited_at and edited_at >= since:
+                later.append((e, ", edited after the verdict"))
+            elif e["edited"] and not edited_at:
                 flagged.append(e)
-        lines.append("--- Posted after the verdict\n" if later else "--- Posted after the verdict: nothing\n")
-        for e in later:
-            lines.append(heading(e) + e["body"].strip() + "\n")
+        lines.append("--- Posted or edited after the verdict\n" if later else "--- Posted or edited after the verdict: nothing\n")
+        for e, note in later:
+            lines.append(heading(e, note) + e["body"].strip() + "\n")
         if flagged:
-            lines.append("--- Earlier comments that were edited at some point (read one if it matters)\n")
+            lines.append("--- Earlier comments edited at an unknown time (read one if it matters)\n")
             for e in flagged:
                 first = (e["body"].strip().splitlines() or [""])[0][:100]
                 lines.append(f"- {e['url']} ({e['author']}, {e['time']}): {first}\n")
