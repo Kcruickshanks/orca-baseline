@@ -129,7 +129,7 @@ Write the report once, to a file. Then deliver it to each place the request name
     --pr <owner>/<repo>#<N> --pr <owner>/<other repo>#<N>@<its candidate> --issue <owner>/<repo>#<N>
   ```
 
-  Agents usually work under the owner's GitHub account, and GitHub doesn't let an account approve or request changes on its own pull request, so the reviews are comments. The owner reads the verdict and decides the merge. Each `posted` line, with its URL, confirms that post, so don't read the reviews or the file back. A `failed` line means the report isn't on that target: fix the cause and run the script again, which skips any target that already has this report. An `uncertain` line means a post may have landed: look at that target before running the script again.
+  Agents usually work under the owner's GitHub account, and GitHub doesn't let an account approve or request changes on its own pull request, so the reviews are comments. The owner reads the verdict and decides the merge. Each `posted` line, with its URL, confirms that post, so don't read the reviews or the file back. A `failed` line means GitHub refused the post, so the report isn't there: fix the cause and run the script again, which skips any target that already has this report. An `uncertain` line means a post may still land: look at that target before running the script again. The script never retries on its own.
 
 - **Whoever dispatched you**, such as the implementer: return the same report through the channel you were given, such as your final worker report. Send it in the same call as the delivery script, after it, so it goes only once every post has landed. With no pull request, give it to the owner or coordinator to route.
 

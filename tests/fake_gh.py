@@ -5,7 +5,9 @@ behaviour of each POST:
 
 - ok: record the post and print its URL.
 - timeout-after-landing:<n>: on the n-th POST, record it, then hang.
-- fail:<n>: on the n-th POST, fail without recording it.
+- fail:<n>: on the n-th POST, fail with a server error, without recording it.
+- reject:<n>: on the n-th POST, fail with a client error (HTTP 422), without recording it.
+- timeout-without-landing:<n>: on the n-th POST, hang without recording it.
 - fail:always-on-gadgets: every POST to a `gadgets` endpoint fails.
 - Adding `,lookup-fails-from:<n>` makes the n-th GET and every later one fail.
 
@@ -79,6 +81,14 @@ def main(argv: list[str]) -> int:
     if mode.startswith("fail:") and mode[5:].isdigit() and n == int(mode[5:]):
         save()
         print("HTTP 502: Bad Gateway", file=sys.stderr)
+        return 1
+    if mode.startswith("reject:") and n == int(mode.split(":")[1]):
+        save()
+        print("HTTP 422: Unprocessable Entity", file=sys.stderr)
+        return 1
+    if mode.startswith("timeout-without-landing:") and n == int(mode.split(":")[1]):
+        save()
+        time.sleep(30)  # the reply never comes, and nothing has landed yet
         return 1
     owner, repo, kind, number = endpoint.split("/")[1:5]
     pid = 1000 + len(state["posts"])

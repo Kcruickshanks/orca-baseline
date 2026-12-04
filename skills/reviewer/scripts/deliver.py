@@ -8,17 +8,19 @@ every pull request needs (--commit, or <ref>@<commit> for one that differs).
 Each issue gets a comment. The script prints one line per target:
 
 - `posted <target> <url>`: the report is there.
-- `failed <target>: <error>`: the report isn't there.
-- `uncertain <target>: <error>`: a post may have landed but couldn't be
-  confirmed; look at the target before running the script again.
+- `failed <target>: <error>`: GitHub refused the post (an HTTP 4xx), or the
+  first check couldn't run, so the report isn't there.
+- `uncertain <target>: <error>`: the post hit a server error or a timeout
+  and no copy was found yet, but it may still land; look at the target before
+  running the script again.
 
 It exits 1 if any target failed or is uncertain. It never reads back a post
 that succeeded: the URL GitHub returns is the confirmation.
 
-So that running it again never posts twice, it first checks each target for
-an existing copy of this report (on a pull request, one pinned to the same
-commit) and skips the target if one is there. After a failed post it checks
-again, and retries once only when that check shows the report isn't there.
+It never retries a post on its own, because a write that timed out can land
+after any check. Instead it first checks each target for an existing copy of
+this report (on a pull request, one pinned to the same commit) and skips the
+target if one is there, so running it again doesn't post twice.
 
 Example:
 
@@ -30,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -86,22 +89,20 @@ def deliver(name: str, endpoint: str, post: list[str], body: str, commit: str | 
     if found:
         print(f"posted {name} {found} (already there)")
         return True
-    error = ""
-    for tries in (1, 2):
-        ok, result = attempt(post, timeout)
-        if ok:
-            print(f"posted {name} {result}" + (f" (on retry, after: {error})" if tries == 2 else ""))
-            return True
-        error = result
-        found = existing_copy(endpoint, body, commit, timeout)
-        if found is UNKNOWN:
-            print(f"uncertain {name}: the post may have landed ({error}), and the check for it failed; "
-                  f"look at {name} before running this again")
-            return False
-        if found:
-            print(f"posted {name} {found} (found after: {error})")
-            return True
-    print(f"failed {name}: {error}")
+    ok, result = attempt(post, timeout)
+    if ok:
+        print(f"posted {name} {result}")
+        return True
+    # The post failed. Only a client error (HTTP 4xx) shows GitHub refused it. After a server error or a
+    # timeout the write may still land, even after a check finds nothing, so the script never retries.
+    found = existing_copy(endpoint, body, commit, timeout)
+    if found and found is not UNKNOWN:
+        print(f"posted {name} {found} (found after: {result})")
+        return True
+    if found is not UNKNOWN and re.search(r"\bHTTP 4\d\d\b", result):
+        print(f"failed {name}: {result}")
+        return False
+    print(f"uncertain {name}: the post may still land ({result}); look at {name} before running this again")
     return False
 
 
