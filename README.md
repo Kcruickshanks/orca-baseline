@@ -3,6 +3,7 @@
 The owner's shared setup for working with coding agents in Orca. Install it once per machine; every project uses it.
 
 - `skills/` holds the role skills (`coordinator`, `implementer` and `reviewer`) and `handoff`, which any session runs when it ends or changes goal. One copy serves every agent tool you use, in every project.
+- `talking-to-the-owner.md` holds the rules for every message an agent sends you, opening with a check the agent runs silently before it sends one. The installer loads it into each agent tool's global instructions, so every session follows it, in every project and outside any repo.
 - `scripts/` installs the skills and starts new projects.
 - New projects start from the separate private `project-template` repo, a GitHub template. The skills update every project as soon as you pull; the template is copied once, when a project starts.
 
@@ -16,12 +17,14 @@ uv run scripts/install_skills.py
 
 The installer links each skill into `~/.agents/skills`, the shared folder that Codex, GitHub Copilot, OpenCode and Goose read directly. Tools that read only their own folder also get a link there, if they're installed: Claude Code (`~/.claude/skills`, which Orca's Claude profiles also reach), Cursor (`~/.cursor/skills`) and Antigravity (`~/.gemini/config/skills`). On Windows the links are directory junctions, created without the Command Prompt, so they need neither admin rights nor Developer Mode. On macOS they are symlinks.
 
-The installer then checks what each tool can see: that each link resolves, that each Orca Claude profile reaches the skills, and that Codex lists them. Each line reads `ok`, `FAILED` or `skipped`:
+It also puts `talking-to-the-owner.md` into each installed tool's global instructions, between two marker lines, and leaves the rest of each file as it was. Claude Code's `~/.claude/CLAUDE.md` gets a line that imports the file from this checkout, and Orca's Claude profiles reach it because each profile's `CLAUDE.md` imports `~/.claude/CLAUDE.md`. Codex can't import a file, so `~/.codex/AGENTS.md` gets a copy of the text. Codex reads `AGENTS.override.md` instead when that file has content, and a `CODEX_HOME` setting moves the folder; the installer follows both.
+
+The installer then checks what each tool can see: that each link resolves, that each Orca Claude profile reaches the skills and the section, that each global file holds the current section, and that Codex lists the skills and shows the section in its prompt. Each line reads `ok`, `FAILED` or `skipped`:
 
 - `FAILED` means an installed tool can't see a skill, or its check couldn't run. The installer exits with an error.
 - `skipped` means a tool or Orca wasn't found, so nothing about it was verified. The summary at the end lists every skipped check. If you use a skipped tool anyway, open a new session of it and confirm it lists the skills.
 
-Start new agent sessions afterward; sessions that are already open don't pick up new skills. On macOS, Orca's Claude profile location hasn't been confirmed yet. If that check fails or is skipped on a Mac that runs Orca, open a new Orca Claude session and confirm it lists the skills.
+Start new agent sessions afterward; sessions that are already open don't pick up new skills or a changed section. On macOS, Orca's Claude profile location hasn't been confirmed yet. If that check fails or is skipped on a Mac that runs Orca, open a new Orca Claude session and confirm it lists the skills and can quote the first line of `talking-to-the-owner.md`.
 
 Running it again changes only what's missing and removes links left by skills you renamed or deleted. Other options:
 
@@ -30,9 +33,9 @@ Running it again changes only what's missing and removes links left by skills yo
 | `--check` | Report what each agent can see, without changing anything |
 | `--dry-run` | Show the plan without changing anything |
 | `--force` | Replace links that point somewhere else; real folders are never replaced |
-| `--uninstall` | Remove the links that point into this checkout |
+| `--uninstall` | Remove the links that point into this checkout, and the section's blocks from the global instructions |
 
-The links point at this checkout, so `git pull` updates the skills in place. Run the installer again after pulling a new or renamed skill, or after installing another agent tool. To move this checkout, run `--uninstall`, move it, then install again.
+The links and Claude's import point at this checkout, so `git pull` updates the skills and Claude's copy of the section in place. Run the installer again after pulling a new or renamed skill or a change to `talking-to-the-owner.md`, whose Codex copy only the installer refreshes, and after installing another agent tool. `--check` reports a Codex copy that has fallen behind. To move this checkout, run `--uninstall`, move it, then install again.
 
 Keep this checkout on `main` and run the installer only from here. Links into a git worktree, such as an Orca workspace, break once the worktree is removed, so run from one, the installer refuses to change links and exits with an error that names this checkout. `--dry-run` and `--check` still run there, with a warning that they compare against the worktree. `--uninstall` also still runs there, removing only links into that worktree, which cleans up links an older installer made from one.
 
@@ -70,6 +73,7 @@ Then fill in `# Project specifics` and the Roles section's models, tier table an
 
 - Each project's `AGENTS.md` holds its specifics: setup and verification commands, data rules, design docs and the decision log. Codex reads it directly. Claude Code reads it through `CLAUDE.md`, which contains `@AGENTS.md`.
 - The role skills hold the workflow: scoping a task into an issue, implementing it on a branch, and reviewing it independently. They read the project's `AGENTS.md` for specifics, so one copy serves every project.
+- `talking-to-the-owner.md` holds how agents write to you, and each tool's global instructions load it, so a project's `AGENTS.md` doesn't carry a copy. Each skill that writes to you points to its check, and the skills' fixed-format reports keep their lines, so you can still scan them.
 - Each role's session starts in Orca, on the model and effort the Roles section lists. For the implementer and the reviewer, the issue's risk tier selects them. The coordinator records the tier: routine for contained work that tests can check, which gets a cheaper reviewer, and standard for everything else. The owner approves an issue with one reply: "approve" files it and the coordinator starts the implementer in a fresh workspace, and "approve, hold" files it without starting it. `handoff` starts later sessions the same way, unless the owner says hold. The implementer shows each stage on Orca's board (in progress, in review, completed) and marks the workspace unread when it needs the owner.
 - The implementer starts the review itself, without waiting for the owner, as an Orca worker in a workspace of its own, and works through up to three passes. The owner then reviews a change that has passed review, along with any judgment calls to confirm, and decides the merge. When the owner says merge, the implementer merges, updates the permanent checkout (the project's original clone) and marks its workspace done, and Orca's "Delete merged workspaces" cleanup rule then removes the workspace. Disagreements, challenges to the criteria, and changes still open after three passes come to the owner sooner.
 - Real findings outside a change's scope become issues, not pull request comments. The implementer files them when it reports and labels the small, low-risk ones `agent-ready`, and each merge starts the oldest open `agent-ready` issue in its repo in a fresh implementer workspace. The report before the merge names that issue, so the owner can hold it. When none is open, the report ranks up to three open issues instead, and the owner's merge reply picks one: "merge, go" starts the top pick, "merge, start #<n>" another, or "merge, start #18 item 4" for an unfiled item of a tracking issue, and "merge" nothing more. To see them across every repo, search `is:open is:issue label:agent-ready user:<your account>` on github.com/issues, or run `gh search issues --label agent-ready --owner <your account> --state open`.
@@ -87,5 +91,6 @@ Start each description with what the skill does and when to use it, because Code
 1. Install the tool.
 2. Ask Orca where it reads skills: `orca skills install --skill orchestration --agent <name> --dry-run --json`. If it reports `~/.agents/skills`, the tool already sees the skills. Otherwise add its folder to `SPOKES` in `scripts/install_skills.py`.
 3. Run `uv run scripts/install_skills.py` on each machine.
-4. If the tool doesn't read `AGENTS.md`, add a one-line file that imports it to each project that uses the tool and to `project-template`, the way `CLAUDE.md` contains `@AGENTS.md`. For example, Gemini CLI reads `GEMINI.md`, which supports the same import.
-5. To give the tool a role, name it in the project's Roles section, with the model and reasoning effort it should run on for each tier. Whoever starts that role passes them, so the tool doesn't fall back on whatever model it last used. The skills never name a tool or a model, so they stay as they are.
+4. If the tool has a global instructions file, add it to `instruction_files()` in `scripts/install_skills.py`, as an import line if the tool can import a file and as a copy of the text otherwise, so the tool's sessions load `talking-to-the-owner.md`.
+5. If the tool doesn't read `AGENTS.md`, add a one-line file that imports it to each project that uses the tool and to `project-template`, the way `CLAUDE.md` contains `@AGENTS.md`. For example, Gemini CLI reads `GEMINI.md`, which supports the same import.
+6. To give the tool a role, name it in the project's Roles section, with the model and reasoning effort it should run on for each tier. Whoever starts that role passes them, so the tool doesn't fall back on whatever model it last used. The skills never name a tool or a model, so they stay as they are.

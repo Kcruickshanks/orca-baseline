@@ -1,0 +1,223 @@
+"""Tests for how scripts/install_skills.py puts the Talking to the owner section into each tool's global instructions.
+
+    uv run --no-project python -m unittest discover -s tests -v
+
+Each test gives the installer a throwaway home folder, so nothing outside it changes.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("install_skills", ROOT / "scripts" / "install_skills.py")
+installer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(installer)
+
+SECTION_TEXT = "# Talking to the owner\n\nBefore you send a message, check it.\n\n- Big picture first.\n"
+CLAUDE_RULES = "# Global Claude Code Instructions\n\n## Tool Selection\n\nPrefer the CLI.\n"
+CODEX_RULES = "# Global Codex Instructions\n\n## Tool Selection\n\nPrefer the CLI.\n"
+
+
+def read(path: Path) -> str:
+    with path.open(encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+class InstructionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="install-instructions-"))
+        self.home = self.tmp / "home"
+        self.claude = self.home / ".claude" / "CLAUDE.md"
+        self.codex = self.home / ".codex" / "AGENTS.md"
+        (self.home / ".claude").mkdir(parents=True)
+        (self.home / ".codex").mkdir(parents=True)
+        self.section = self.tmp / "checkout" / "talking-to-the-owner.md"
+        write(self.section, SECTION_TEXT)
+        self.profiles = self.tmp / "orca" / "claude-profiles"
+        env = {k: v for k, v in os.environ.items() if k != "CODEX_HOME"}
+        for patch in (
+            mock.patch.object(Path, "home", return_value=self.home),
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(installer, "SECTION", self.section),
+            mock.patch.object(installer, "linked_worktree", return_value=(False, None)),
+            mock.patch.object(installer, "orca_profiles_root", return_value=self.profiles),
+            mock.patch.object(os.path, "expanduser", side_effect=self.expanduser),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def expanduser(self, path: str) -> str:
+        return str(self.home) + path[1:] if path.startswith("~") else path
+
+    def install(self, dry_run: bool = False) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            problems = installer.install_instructions(dry_run)
+        return problems, out.getvalue()
+
+    def report(self) -> list[tuple[bool, str]]:
+        return installer.instruction_report()[0]
+
+    def import_line(self) -> str:
+        return "@" + self.section.as_posix().replace(" ", "\\ ")
+
+    def test_install_adds_the_section_and_leaves_the_rest_of_each_file_unchanged(self) -> None:
+        write(self.claude, CLAUDE_RULES)
+        write(self.codex, CODEX_RULES)
+        problems, out = self.install()
+        self.assertEqual(problems, 0, out)
+        claude, codex = read(self.claude), read(self.codex)
+        self.assertTrue(claude.startswith(CLAUDE_RULES), claude)
+        self.assertTrue(codex.startswith(CODEX_RULES), codex)
+        self.assertIn("\n" + self.import_line() + "\n", claude)
+        self.assertNotIn("Big picture first", claude)  # Claude imports the file rather than copying it.
+        self.assertIn(SECTION_TEXT.strip(), codex)  # Codex can't import a file, so it gets the text.
+        self.assertEqual(installer.without_block(claude), CLAUDE_RULES)
+        self.assertEqual(installer.without_block(codex), CODEX_RULES)
+
+    def test_a_second_run_changes_nothing(self) -> None:
+        write(self.claude, CLAUDE_RULES)
+        write(self.codex, CODEX_RULES)
+        self.install()
+        before = (read(self.claude), read(self.codex), self.claude.stat().st_mtime_ns, self.codex.stat().st_mtime_ns)
+        problems, out = self.install()
+        after = (read(self.claude), read(self.codex), self.claude.stat().st_mtime_ns, self.codex.stat().st_mtime_ns)
+        self.assertEqual(problems, 0)
+        self.assertEqual(before, after)
+        self.assertIn("ok        claude instructions:", out)
+        self.assertIn("ok        codex instructions:", out)
+
+    def test_a_dry_run_reports_the_plan_and_writes_nothing(self) -> None:
+        write(self.claude, CLAUDE_RULES)
+        problems, out = self.install(dry_run=True)
+        self.assertEqual(problems, 0)
+        self.assertEqual(read(self.claude), CLAUDE_RULES)
+        self.assertFalse(self.codex.exists())
+        self.assertIn("add       claude instructions:", out)
+        self.assertIn("add       codex instructions:", out)
+
+    def test_an_out_of_date_block_is_replaced_in_place(self) -> None:
+        write(self.claude, CLAUDE_RULES)
+        write(self.codex, CODEX_RULES)
+        self.install()
+        trailing = "\n## Added later by hand\n\nKeep this.\n"
+        write(self.codex, read(self.codex) + trailing)
+        write(self.section, SECTION_TEXT + "- Ask once.\n")
+        self.assertIn((False, f"codex instructions: {self.codex} holds an out-of-date copy of the section; run the installer"),
+                      self.report())
+        problems, out = self.install()
+        codex = read(self.codex)
+        self.assertEqual(problems, 0)
+        self.assertIn("update    codex instructions:", out)
+        self.assertTrue(codex.startswith(CODEX_RULES))
+        self.assertTrue(codex.endswith(trailing))
+        self.assertIn("- Ask once.", codex)
+        self.assertEqual(codex.count("Big picture first"), 1)
+
+    def test_windows_line_endings_are_kept(self) -> None:
+        crlf = CODEX_RULES.replace("\n", "\r\n")
+        write(self.codex, crlf)
+        self.install()
+        codex = read(self.codex)
+        self.assertTrue(codex.startswith(crlf))
+        self.assertNotIn("\n", codex.replace("\r\n", ""))  # No bare LF was added.
+
+    def test_missing_files_are_created_only_for_installed_tools(self) -> None:
+        (self.home / ".codex").rmdir()
+        problems, out = self.install()
+        self.assertEqual(problems, 0)
+        self.assertEqual(read(self.claude).strip().splitlines()[1], self.import_line())
+        self.assertFalse((self.home / ".codex").exists())
+        self.assertIn("skipped   codex instructions: not installed on this machine", out)
+        self.assertEqual(installer.instruction_report()[1], [("codex instructions", "not installed on this machine")])
+
+    def test_codex_home_and_the_override_file_are_honoured(self) -> None:
+        other = self.tmp / "codex-home"
+        write(other / "AGENTS.override.md", "Override rules.\n")
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(other)}):
+            self.install()
+            self.assertIn("Big picture first", read(other / "AGENTS.override.md"))
+            self.assertFalse((other / "AGENTS.md").exists())
+            self.assertFalse(self.codex.exists())
+        # An empty override is skipped, as Codex skips it.
+        write(other / "AGENTS.override.md", "")
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(other)}):
+            self.install()
+            self.assertIn("Big picture first", read(other / "AGENTS.md"))
+
+    def test_a_path_with_a_space_is_escaped_for_claude(self) -> None:
+        spaced = self.tmp / "my checkout" / "talking-to-the-owner.md"
+        write(spaced, SECTION_TEXT)
+        with mock.patch.object(installer, "SECTION", spaced):
+            self.install()
+        self.assertIn("/my\\ checkout/talking-to-the-owner.md", read(self.claude))
+
+    def test_broken_markers_are_reported_and_the_file_is_left_alone(self) -> None:
+        broken = CODEX_RULES + "\n" + installer.BEGIN + "\nhalf a block\n"
+        write(self.codex, broken)
+        problems, out = self.install()
+        self.assertEqual(problems, 1)
+        self.assertEqual(read(self.codex), broken)
+        self.assertIn("conflict  codex instructions:", out)
+        self.assertIn("fix them by hand", out)
+
+    def test_check_fails_until_both_files_hold_the_current_section(self) -> None:
+        write(self.claude, CLAUDE_RULES)
+        report = self.report()
+        self.assertIn((False, f"claude instructions: {self.claude} doesn't load the section; run the installer"), report)
+        self.assertIn((False, f"codex instructions: {self.codex} doesn't exist; run the installer"), report)
+        self.install()
+        self.assertTrue(all(ok for ok, _ in self.report()), self.report())
+
+    def test_check_follows_each_orca_profile_to_the_section(self) -> None:
+        self.install()
+        good = self.profiles / "a" / "home" / "CLAUDE.md"
+        bad = self.profiles / "b" / "home" / "CLAUDE.md"
+        write(good, "@~/.claude/CLAUDE.md\n")
+        write(bad, "Profile notes, no import.\n")
+        report = self.report()
+        self.assertIn((True, f"orca claude profile: {good} loads the section through {self.claude}"), report)
+        self.assertIn((False, f"orca claude profile: {bad} doesn't load {self.claude} or the section"), report)
+
+    def test_codex_prompt_input_must_hold_the_section(self) -> None:
+        body = SECTION_TEXT.strip()
+        self.assertTrue(installer.prompt_holds("<INSTRUCTIONS>\n" + body.replace("\n", "\r\n") + "\n</INSTRUCTIONS>", body))
+        self.assertFalse(installer.prompt_holds("<INSTRUCTIONS>\nsomething else\n</INSTRUCTIONS>", body))
+
+    def test_uninstall_removes_only_the_blocks(self) -> None:
+        write(self.claude, CLAUDE_RULES)
+        write(self.codex, CODEX_RULES)
+        self.install()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            installer.uninstall_instructions(dry_run=False)
+        self.assertEqual(read(self.claude), CLAUDE_RULES)
+        self.assertEqual(read(self.codex), CODEX_RULES)
+        self.assertIn("remove    claude instructions:", out.getvalue())
+
+    def test_a_worktree_refuses_to_change_the_files(self) -> None:
+        write(self.claude, CLAUDE_RULES)
+        with mock.patch.object(installer, "linked_worktree", return_value=(True, self.tmp / "checkout")):
+            with self.assertRaises(installer.WorktreeError):
+                self.install()
+            problems, _ = self.install(dry_run=True)
+        self.assertEqual(problems, 0)
+        self.assertEqual(read(self.claude), CLAUDE_RULES)
+
+
+if __name__ == "__main__":
+    unittest.main()

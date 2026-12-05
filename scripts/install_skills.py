@@ -14,9 +14,16 @@ Windows gets directory junctions, created through the Windows API rather than
 the Command Prompt, so paths are taken literally and neither admin rights nor
 Developer Mode is needed. macOS and Linux get symlinks.
 
+It also puts talking-to-the-owner.md, the rules for every message to the
+owner, into each installed tool's global instructions, between two marker
+lines, leaving the rest of the file as it was. Claude Code's ~/.claude/CLAUDE.md
+gets a line that imports the file from this checkout, so `git pull` updates it.
+Codex can't import a file, so its ~/.codex/AGENTS.md gets a copy of the text,
+which the installer refreshes each time it runs.
+
 Run it only from the permanent checkout, the clone that stays on main. Links
 made from a git worktree would break, for every agent on the machine, once the
-worktree is removed, so from a worktree it refuses to change links.
+worktree is removed, so from a worktree it refuses to change links or files.
 """
 
 from __future__ import annotations
@@ -32,7 +39,15 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SKILLS = REPO / "skills"
+SECTION = REPO / "talking-to-the-owner.md"
 WINDOWS = sys.platform == "win32"
+
+# The lines around the section in each global instructions file. The installer
+# finds a block by the start of each line, so the rest of a marker can change.
+BEGIN = "<!-- orca-baseline talking-to-the-owner begin: install_skills.py writes this block; edit the section in orca-baseline -->"
+END = "<!-- orca-baseline talking-to-the-owner end -->"
+BEGIN_TAG = "<!-- orca-baseline talking-to-the-owner begin"
+END_TAG = "<!-- orca-baseline talking-to-the-owner end"
 
 if WINDOWS:
     import _winapi  # CPython's own junction call. It takes literal paths; no shell is involved.
@@ -233,7 +248,210 @@ def uninstall(dry_run: bool) -> int:
                 print(f"remove    {agent}: {link}")
                 if not dry_run:
                     remove_link(link)
+    return uninstall_instructions(dry_run)
+
+
+class BlockError(ValueError):
+    """Raised when a file's marker lines don't form exactly one block."""
+
+
+def codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def codex_instructions(home: Path) -> Path:
+    """The global file Codex reads: AGENTS.override.md if it has any content, otherwise AGENTS.md."""
+    override = home / "AGENTS.override.md"
+    try:
+        if override.read_bytes().strip():
+            return override
+    except OSError:
+        pass
+    return home / "AGENTS.md"
+
+
+def claude_import(section: Path | None = None) -> str:
+    """The line that makes Claude Code load the section. Claude reads a space in an import path only when escaped."""
+    return "@" + (section or SECTION).as_posix().replace(" ", "\\ ")
+
+
+def instruction_files() -> dict[str, tuple[Path, str]]:
+    """Each installed tool's global instructions file, with what its block should hold."""
+    files: dict[str, tuple[Path, str]] = {}
+    if (Path.home() / ".claude").is_dir():
+        files["claude"] = (Path.home() / ".claude" / "CLAUDE.md", claude_import())
+    if codex_home().is_dir():
+        files["codex"] = (codex_instructions(codex_home()), SECTION.read_text(encoding="utf-8").strip())
+    return files
+
+
+def read_kept(path: Path) -> str:
+    """A file's text with its line endings as they are."""
+    with path.open(encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def write_kept(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def find_block(lines: list[str]) -> tuple[int, int] | None:
+    """The indexes of the begin and end marker lines, or None if there's no block."""
+    begins = [i for i, line in enumerate(lines) if line.strip().startswith(BEGIN_TAG)]
+    ends = [i for i, line in enumerate(lines) if line.strip().startswith(END_TAG)]
+    if not begins and not ends:
+        return None
+    if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
+        raise BlockError("its orca-baseline marker lines are unmatched or repeated, so fix them by hand and rerun")
+    return begins[0], ends[0]
+
+
+def block_body(text: str) -> str | None:
+    lines = text.splitlines()
+    span = find_block(lines)
+    return None if span is None else "\n".join(lines[span[0] + 1 : span[1]])
+
+
+def with_block(text: str, body: str) -> str:
+    """`text` with the block holding `body`, in place or added at the end. Nothing outside the block changes."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    block = nl.join([BEGIN, *body.split("\n"), END]) + nl
+    lines = text.splitlines(keepends=True)
+    span = find_block(lines)
+    if span:
+        return "".join(lines[: span[0]]) + block + "".join(lines[span[1] + 1 :])
+    if not text:
+        return block
+    return text + ("" if text.endswith("\n") else nl) + nl + block
+
+
+def without_block(text: str) -> str:
+    """`text` without the block, or the blank line that with_block put before it."""
+    lines = text.splitlines(keepends=True)
+    span = find_block(lines)
+    if span is None:
+        return text
+    start, end = span
+    if start and not lines[start - 1].strip():
+        start -= 1
+    return "".join(lines[:start]) + "".join(lines[end + 1 :])
+
+
+def install_instructions(dry_run: bool) -> int:
+    """Put the section into each installed tool's global instructions. Refuses from a linked git worktree."""
+    worktree, checkout = linked_worktree()
+    if worktree and not dry_run:
+        where = f": {checkout}" if checkout else ", the clone that stays on main."
+        raise WorktreeError(
+            f"{REPO} is a git worktree. The global instructions would load the section from it until it is removed, "
+            f"so nothing was changed. Run the installer from the permanent checkout{where}"
+        )
+    problems = 0
+    files = instruction_files()
+    for agent in ("claude", "codex"):
+        if agent not in files:
+            print(f"skipped   {agent} instructions: not installed on this machine")
+            continue
+        path, body = files[agent]
+        try:
+            old = read_kept(path) if path.exists() else ""
+            new = with_block(old, body)
+        except (OSError, UnicodeDecodeError, BlockError) as error:
+            print(f"conflict  {agent} instructions: {path}: {error}")
+            problems += 1
+            continue
+        if new == old:
+            print(f"ok        {agent} instructions: {path}")
+            continue
+        print(f"{'update' if block_body(old) is not None else 'add':9s} {agent} instructions: {path}")
+        if not dry_run:
+            write_kept(path, new)
+    return problems
+
+
+def uninstall_instructions(dry_run: bool) -> int:
+    """Remove the section's block from each tool's global instructions, from the permanent checkout only."""
+    if linked_worktree()[0]:
+        print("skipped   instructions: run --uninstall from the permanent checkout to remove the section")
+        return 0
+    home = Path.home()
+    for agent, path in (("claude", home / ".claude" / "CLAUDE.md"), ("codex", codex_instructions(codex_home()))):
+        try:
+            old = read_kept(path) if path.is_file() else ""
+            new = without_block(old)
+        except (OSError, UnicodeDecodeError, BlockError) as error:
+            print(f"conflict  {agent} instructions: {path}: {error}")
+            continue
+        if new != old:
+            print(f"remove    {agent} instructions: {path}")
+            if not dry_run:
+                write_kept(path, new)
     return 0
+
+
+def holds_section(agent: str, path: Path, body: str) -> tuple[bool, str]:
+    label = f"{agent} instructions: {path}"
+    if not path.is_file():
+        return False, f"{label} doesn't exist; run the installer"
+    try:
+        current = block_body(read_kept(path))
+    except (OSError, UnicodeDecodeError, BlockError) as error:
+        return False, f"{label}: {error}"
+    if current is None:
+        return False, f"{label} doesn't load the section; run the installer"
+    if current != body:
+        return False, f"{label} holds an out-of-date copy of the section; run the installer"
+    return True, f"{label} loads {SECTION}" if agent == "claude" else f"{label} holds the current section"
+
+
+def imports(text: str, target: Path) -> bool:
+    """True when a line of `text` is a Claude Code import of `target`."""
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("@"):
+            path = os.path.expanduser(line[1:].replace("\\ ", " "))
+            if os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(target)):
+                return True
+    return False
+
+
+def instruction_report() -> tuple[list[tuple[bool, str]], list[tuple[str, str]]]:
+    """Whether each installed tool's global instructions load the current section, and the checks skipped."""
+    results: list[tuple[bool, str]] = []
+    skipped: list[tuple[str, str]] = []
+    files = instruction_files()
+    for agent in ("claude", "codex"):
+        if agent in files:
+            results.append(holds_section(agent, *files[agent]))
+        else:
+            skipped.append((f"{agent} instructions", "not installed on this machine"))
+    # Orca runs Claude Code from a profile folder whose CLAUDE.md should import ~/.claude/CLAUDE.md.
+    root = orca_profiles_root()
+    if "claude" in files and root.is_dir():
+        claude_md, body = files["claude"]
+        claude_ok = results[0][0]
+        for profile in sorted(p / "home" / "CLAUDE.md" for p in root.iterdir() if (p / "home").is_dir()):
+            label = f"orca claude profile: {profile}"
+            try:
+                text = read_kept(profile) if profile.is_file() else ""
+                own = block_body(text)
+            except (OSError, UnicodeDecodeError, BlockError) as error:
+                results.append((False, f"{label}: {error}"))
+                continue
+            if own == body:
+                results.append((True, f"{label} holds the section"))
+            elif imports(text, claude_md):
+                results.append((claude_ok, f"{label} loads the section through {claude_md}"))
+            else:
+                results.append((False, f"{label} doesn't load {claude_md} or the section"))
+    return results, skipped
+
+
+def prompt_holds(prompt: str, body: str) -> bool:
+    """True when Codex's rendered prompt input holds the section's text."""
+    return body.replace("\r\n", "\n") in prompt.replace("\r\n", "\n")
 
 
 def check() -> int:
@@ -274,9 +492,19 @@ def check() -> int:
     else:
         skip("orca claude profiles", f"Orca not detected (no Orca CLI on PATH and no {root})")
 
+    # The section in each tool's global instructions, and in each Orca Claude profile.
+    results, skipped_files = instruction_report()
+    for ok, label in results:
+        report(ok, label)
+    for label, reason in skipped_files:
+        skip(label, reason)
+
     codex = shutil.which("codex")
+    files = instruction_files()
     if codex is None:
         skip("codex catalog", "codex is not on PATH")
+        if "codex" in files:
+            skip("codex prompt input", "codex is not on PATH")
     else:
         catalog, error = codex_catalog(codex)
         if error:
@@ -284,6 +512,8 @@ def check() -> int:
         else:
             for skill in skills:
                 report(codex_lists(catalog, skill.name), f"codex catalog lists {skill.name} from {folders['shared']}")
+            if "codex" in files:
+                report(prompt_holds(catalog, files["codex"][1]), f"codex prompt input holds the section from {files['codex'][0]}")
 
     print(f"\n{len(failed)} failed, {len(skipped)} skipped.")
     if skipped:
@@ -344,11 +574,15 @@ def codex_lists(catalog: str, name: str) -> bool:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Link this repo's skills into the folders coding agents read.")
+    parser = argparse.ArgumentParser(
+        description="Link this repo's skills into the folders coding agents read, and load its owner section in each tool."
+    )
     parser.add_argument("--check", action="store_true", help="only report what each tool can see")
     parser.add_argument("--dry-run", action="store_true", help="show the plan without changing anything")
     parser.add_argument("--force", action="store_true", help="replace links that point somewhere else, never real folders")
-    parser.add_argument("--uninstall", action="store_true", help="remove the links that point into this checkout")
+    parser.add_argument(
+        "--uninstall", action="store_true", help="remove the links that point into this checkout, and the section's blocks"
+    )
     args = parser.parse_args()
 
     if args.check:
@@ -357,6 +591,7 @@ def main() -> int:
         return uninstall(args.dry_run)
     try:
         problems = install(args.dry_run, args.force)
+        problems += install_instructions(args.dry_run)
     except WorktreeError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
@@ -364,7 +599,7 @@ def main() -> int:
         return 1 if problems else 0
     print()
     failed = check() or problems
-    print("\nStart new agent sessions to pick up the skills; open sessions won't see them.")
+    print("\nStart new agent sessions to pick up the skills and the section; open sessions won't see them.")
     return 1 if failed else 0
 
 
