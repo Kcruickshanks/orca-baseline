@@ -133,12 +133,11 @@ Fix what you marked to fix, and say how in your response. Minor suggestions are 
 ```text
 Tier: standard (raised from routine), because <high-risk area>.
 Blast radius: <the recorded one, plus the repos, paths or interfaces the discovery adds, and any evidence that isn't available>.
-Withdrawn with the raise: <each model or effort the owner approved on the issue for the routine tier, or "none">.
 ```
 
-Leave out the `Blast radius:` line if the discovery doesn't widen it.
+Leave out the `Blast radius:` line if the discovery doesn't widen it. Values the owner approved on the issue already name the tier they're for (the `coordinator` skill, step 3), so the raise comment doesn't list them.
 
-**After a raise**, yours or the owner's (if the owner raised it, add the `Withdrawn with the raise:` line in a comment of your own):
+**After a raise**, yours or the owner's. If the owner's raise widens the blast radius without a `Blast radius:` line, such as by naming a caller in another repo, post that line yourself before you dispatch.
 
 1. Dispatch the next pass on the new tier's reviewer, chosen as the Roles section says, as a full review of the current candidate, even when nothing else needed fixing. Leave Previous candidate and Changed outside Git out of the request, so the reviewer reads the whole diff and record as on a first pass, and keep the earlier findings in Review history. The pass counts toward the limit in order: after pass 1, it's pass 2.
 2. If no pass is left, as when the raise comes on the last pass or the issue allows only one, don't dispatch. Stop and send the pass-limit report (below), with this as its first call: `1. Extend the limit so the standard reviewer can fully review <commit>, or accept <commit> without the standard review? Recommended: extend it, because <reason>.`
@@ -218,7 +217,7 @@ Keep progress notes in the issue or pull request rather than new documents.
 
 Merge only when the owner tells you to. Then, in order:
 
-1. Read the latest verdict and the current head with `gh pr view <N> --json reviews,comments,headRefOid`. The reviewed commit is the one the verdict's `Reviewed:` line names for this pull request, and it must be the Candidate in the review request that verdict answers. A review the reviewer's delivery script posted is pinned to that commit, so its `commit.oid` matches too. An older review wasn't pinned: GitHub recorded the head at the moment it was posted, which may be a later push, so don't go by its `commit.oid`. The verdict must be APPROVE, from the reviewer of the issue's current tier, unless the owner has already accepted that exact commit at the pass limit (step 7). If it isn't, or the reviewed commit is missing, unclear, not the request's Candidate or not `headRefOid`, say so and wait for the owner to confirm the exact head commit. The reviewed commit, or the one the owner confirms, is the one you merge.
+1. Read the latest verdict and the current head with `gh pr view <N> --json reviews,comments,headRefOid`. The reviewed commit is the one the verdict's `Reviewed:` line names for this pull request, and it must be the Candidate in the review request that verdict answers. A review the reviewer's delivery script posted is pinned to that commit, so its `commit.oid` matches too. An older review wasn't pinned: GitHub recorded the head at the moment it was posted, which may be a later push, so don't go by its `commit.oid`. If the verdict comes from a reviewer below the issue's current tier, because the tier rose after it, don't merge: follow step 7's "After a raise", which dispatches the full review, or at the pass limit asks the owner. Otherwise the verdict must be APPROVE, unless the owner has already accepted that exact commit at the pass limit (step 7). If it isn't, or the reviewed commit is missing, unclear, not the request's Candidate or not `headRefOid`, say so and wait for the owner to confirm the exact head commit. The reviewed commit, or the one the owner confirms, is the one you merge.
 2. Merge with `gh pr merge <N> --squash --match-head-commit <that commit>`, so a push after the check stops the merge. If the owner has already merged it, go on to the next step. Confirm that `gh pr view <N> --json state,mergeCommit` shows `MERGED`.
 3. Update the permanent checkout, the first entry in `git worktree list`. If it's on `main` and `git -C <path> status --porcelain` prints nothing, run `git -C <path> pull --ff-only`. Otherwise leave it and tell the owner, unless the project's AGENTS.md says what to do. Then do anything else AGENTS.md lists for after a merge.
 4. Start the issue the owner's merge reply picks, at most one per merge. The pull request carries either a Merging starts line or a Next up block (step 7).

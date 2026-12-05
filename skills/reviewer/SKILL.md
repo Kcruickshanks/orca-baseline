@@ -43,7 +43,7 @@ A large change earns more calls, and there's no ceiling. Within each call:
   - the verdict the request links as the previous one;
   - everything posted or edited on each pull request and the issue at or after that verdict, which is where new owner decisions and scope changes appear;
   - each pull request's body unless it's unchanged since that verdict, and links to earlier comments edited at a time the collector can't tell;
-  - the `Tier:` and `Blast radius:` lines from the issue's earlier comments;
+  - each earlier issue comment with a `Tier:` or `Blast radius:` line, whole, so you can tell a decision from a quoted example;
   - the issue, with its acceptance criteria.
 
   Read the items under "Changed outside Git" as well. Read the earlier conversation, earlier requests and long contract comments only when a finding, a criterion you re-check or an unconfirmed starting point needs them, such as a previous verdict that doesn't name the candidate it reviewed. Likewise, read the README at the sections the verification, a re-checked criterion or a finding needs.

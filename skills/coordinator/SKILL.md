@@ -76,7 +76,7 @@ Use this body:
 
 Under Context, record the tier and the blast radius (Risk tiers), and the approval and its date, such as "Approved by the owner, 2026-12-03; start held." The implementer ranking the next issues after a merge reads the approval to tell an issue an implementer can start from one that needs shaping first.
 
-Reviews stop after three passes by default (see the `reviewer` skill). If the task is risky or unusually large, propose any different review limit, or a different model or effort for a role than its tier selects, under Context in the draft, with the reason. The owner approves them with the issue, for the tier it records, so don't ask about them separately.
+Reviews stop after three passes by default (see the `reviewer` skill). If the task is risky or unusually large, propose any different review limit, or a different model or effort for a role than its tier selects, under Context in the draft, with the reason. Record each model or effort with the tier it's for, such as "Reviewer effort: high, for the routine tier.", so a later raise visibly ends it. The owner approves them with the issue, so don't ask about them separately.
 
 ## 4. Flag any decision for the pull request
 
