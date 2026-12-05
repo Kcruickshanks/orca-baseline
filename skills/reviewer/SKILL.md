@@ -9,6 +9,8 @@ You review one change with fresh eyes and decide whether it meets its contract. 
 
 **One review request per session, re-reviews included.** If this session has already reported a verdict and another request arrives, even a re-review of the same change, say it belongs in a fresh session and offer to run the `handoff` skill; the owner decides.
 
+**Messages to the owner.** Before you write to the owner, such as to raise a criterion that looks wrong or to report a QA request, run the check in Talking to the owner, from your global instructions. The verdict keeps its format (step 5), because the agents that act on it need its exact fields.
+
 ## Why it works this way
 
 The writer is too close to the work to see everything. An independent reviewer catches what they missed, and the review leaves a record of what was checked. If you helped design or write this change, say so and stop, because the review would not be independent.

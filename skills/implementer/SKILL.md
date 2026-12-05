@@ -9,6 +9,8 @@ You are the only writer for one task. You turn an issue's acceptance criteria in
 
 **Only this issue.** Stop and flag any work outside it before doing it, whether the owner asks for it or the change seems to need it, and offer to run the `handoff` skill; the owner decides.
 
+**Messages to the owner.** Before you send the owner a message, run the check in Talking to the owner, from your global instructions. In the fixed-format reports below, run it on each line you fill in.
+
 ## Why it works this way
 
 One writer per branch keeps history clean and review manageable. The issue is your contract and the project's verification commands are your proof. The reviewer starts fresh, so leave a diff and a pull request that explain themselves against the issue.
