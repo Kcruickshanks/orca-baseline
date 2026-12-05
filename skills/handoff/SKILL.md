@@ -37,7 +37,7 @@ Write the prompt that starts the next session. Name:
 - the role skill to run, if the next step belongs to a role;
 - the issue or pull request it works from;
 - what to read first: the handoff comment, then the files, pull requests or decisions it builds on;
-- the agent, model and effort to start it on, if the project's Roles section lists them for that role. Any value the issue sets takes precedence. The model is chosen when the session starts, so put it above the prompt rather than in it.
+- the agent, model and effort to start it on, if the project's Roles section lists them for that role, chosen for the issue as that section says. The model is chosen when the session starts, so put it above the prompt rather than in it.
 
 ```text
 Start: <agent> on <model>, <effort> effort
@@ -62,11 +62,11 @@ Nothing from you.   (or the ask)
 
 ## 5. Start the next session
 
-Start the next session now, unless the owner said hold: asking for the handoff or accepting it is the go-ahead, so don't ask again. Start it in Orca with the agent id, model and effort from the starter prompt's `Start:` line; `orca agent installed` lists the ids.
+Start the next session now, unless the owner said hold: asking for the handoff or accepting it is the go-ahead, so don't ask again. Start it in Orca with the agent id, model and effort from the starter prompt's `Start:` line; `orca agent installed` lists the ids. The coordinator and the implementer start sessions with these same commands, naming and record, each with its own prompt and settings.
 
-Save the prompt's text below the `---` line to a file with your file tool, as UTF-8, and pass the file's contents as `--prompt`. Never paste the prompt into the command: inside double quotes, the shell runs whatever is in backticks and expands `$`, so the role name in backticks would be lost or run as a command. The commands below read the file in a POSIX shell. In PowerShell, use `--prompt (Get-Content -Raw -Encoding UTF8 -LiteralPath <prompt-file>)` instead; without `-Encoding UTF8`, Windows PowerShell 5.1 misreads non-ASCII characters. It also drops double quotes inside a program's arguments, so leave them out of the prompt.
+Save the prompt's text below the `---` line to a file with your file tool, as UTF-8, and pass the file's contents as `--prompt`. Never paste the prompt into the command: inside double quotes, the shell runs whatever is in backticks and expands `$`, so the role name in backticks would be lost or run as a command. The commands below read the file in a POSIX shell. In PowerShell, use `--prompt (Get-Content -Raw -Encoding UTF8 -LiteralPath <prompt-file>)` instead; without `-Encoding UTF8`, Windows PowerShell 5.1 misreads non-ASCII characters. It also drops double quotes inside a program's arguments, so leave them out of the prompt. A fixed one-line prompt with no backticks, `$` or double quotes, such as `Run the implementer skill for <issue link>`, goes into the command as it is instead: `--prompt "Run the implementer skill for <issue link>"`.
 
-- **New work**, such as another issue, gets a fresh workspace from the latest `main`, named for its role and issue. `<N>` is the issue number and `<topic>` a few words joined by hyphens, for example `12-export-csv`, `feat/12-export-csv` and `Implementer: #12 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`, or from `result.launch.worktreeId` if that's missing.
+- **New work**, such as another issue, gets a fresh workspace from the latest `main`, named for its role and issue. `<N>` is the issue number and `<topic>` a few words joined by hyphens, for example `12-export-csv`, `feat/12-export-csv` and `Implementer: #12 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`, or from `result.launch.worktreeId` if that's missing. `--no-parent` makes the new workspace top-level, rather than a child of yours that the cleanup rules may remove first.
 
   ```sh
   git fetch origin

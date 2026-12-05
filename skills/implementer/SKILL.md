@@ -75,7 +75,7 @@ orca orchestration worker-start --agent <reviewer agent id> --model <model> --ef
   --spec-file <review-request.md>
 ```
 
-`<N>` is the pull request number, and each re-review (step 7) raises the pass number in both names. The agent id, model and effort are the reviewer's in the Roles section, and `orca agent installed` lists the ids. If the issue sets a model or effort for the review, each value it sets takes precedence, and the Roles section supplies the other. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
+`<N>` is the pull request number, and each re-review (step 7) raises the pass number in both names. The agent id, model and effort are the reviewer's for this issue, chosen as the Roles section says, and `orca agent installed` lists the ids. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
 
 If the reviewer stops on a usage limit, or can't start because of one, tell the owner in this shape, with the reset time when the agent reports one, and wait for the reset:
 
@@ -217,18 +217,7 @@ Merge only when the owner tells you to. Then, in order:
    gh api -X DELETE "repos/{owner}/{repo}/issues/<N>/labels/agent-ready"
    ```
 
-   Then start its implementer in a fresh workspace, name the workspace, and record the start on the issue as `handoff` step 5 describes, so a later Next up skips it:
-
-   ```sh
-   git fetch origin
-   orca worktree create --repo name:<repo> --name <N>-<topic> --branch <type>/<N>-<topic> \
-     --base-branch origin/main --issue <N> --no-parent \
-     --agent <agent id> --model <model> --effort <effort> \
-     --prompt "Run the implementer skill for <issue link>" --json
-   orca worktree set --worktree <id> --display-name "Implementer: #<N> <topic>"
-   ```
-
-   `<topic>` is a few words joined by hyphens, for example `31-export-csv`, `feat/31-export-csv` and `Implementer: #31 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`, or from `result.launch.worktreeId` if that's missing. The agent id, model and effort are the implementer's in the Roles section, and any value that issue sets for its implementer takes precedence. `--no-parent` makes the new workspace top-level, so the cleanup that removes yours leaves it alone. If the start fails, or Orca can't confirm it, leave the label off and say so in your report, with the error, so the issue can't start twice. A failed rename doesn't undo the start; just report it. One issue starts per merge, so follow-ups start one at a time rather than all at once.
+   Then start its implementer in a fresh workspace, with the commands, naming and record of new work in `handoff` step 5, so a later Next up skips it. Its prompt is `Run the implementer skill for <issue link>`, and its agent id, model and effort are the implementer's for that issue, chosen as the Roles section says. If the start fails, or Orca can't confirm it, leave the label off and say so in your report, with the error, so the issue can't start twice. A failed rename doesn't undo the start; just report it. One issue starts per merge, so follow-ups start one at a time rather than all at once.
 
    **Next up.** "Merge, go" starts the top pick, "merge, start <pick>" starts that pick if the block lists it, and a plain "merge" starts nothing more. The pick starts an implementer if its criteria are approved, or a coordinator if it needs shaping. Read its issue, or its tracking issue for an unfiled item, with the comments.
 
