@@ -342,6 +342,36 @@ class CollectRecordTests(unittest.TestCase):
         self.assertIn("Older review, rewritten later", r.stdout)  # includesCreatedEdit said false
         self.assertIn("edited after the verdict", r.stdout)
 
+    def test_a_rereview_shows_earlier_issue_comments_that_set_a_tier_or_blast_radius(self):
+        # Before the verdict, the owner lowered the tier, widened the blast radius, and rejected a proposal
+        # quoted in a code block. A re-review leaves those comments out of its record, so each comment with
+        # a Tier or Blast radius line must still reach the packet whole, where its context shows which
+        # lines are decisions and which are examples.
+        issue = json.loads(self.issue_file.read_text(encoding="utf-8"))
+        issue["body"] += "\n## Context\n**Tier: standard**, because it was doubtful.\n"
+        issue["comments"] += [
+            {"author": {"login": "owner"}, "body": "Owner, 2026-01-01: lowering it.\n\n__Tier:__ routine, because tests check it.",
+             "createdAt": "2026-01-01T09:00:00Z", "url": "https://github.com/acme/widgets/issues/3#issuecomment-10"},
+            {"author": {"login": "owner"}, "body": "**Blast radius:** a.md and the docs site.\nThe docs site imports a.md.",
+             "createdAt": "2026-01-01T10:30:00Z", "url": "https://github.com/acme/widgets/issues/3#issuecomment-11"},
+            {"author": {"login": "bot"}, "body": "Proposed:\n```\nTier: routine, because it's small.\n```\nOwner: rejected.",
+             "createdAt": "2026-01-01T10:35:00Z", "url": "https://github.com/acme/widgets/issues/3#issuecomment-13"},
+            {"author": {"login": "owner"}, "body": "Tier and blast radius: discussed on the call.",
+             "createdAt": "2026-01-01T10:40:00Z", "url": "https://github.com/acme/widgets/issues/3#issuecomment-12"},
+        ]
+        self.issue_file.write_text(json.dumps(issue), encoding="utf-8")
+        r = self.collect("--previous", self.previous, "--previous-base", self.base,
+                         "--verdict", "https://github.com/acme/widgets/pull/7#pullrequestreview-6173686335")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Starting point confirmed", r.stdout)  # the delta, not the full-diff fallback
+        self.assertIn("Earlier issue comments that set a tier or blast radius", r.stdout)
+        self.assertIn("issuecomment-10", r.stdout)
+        self.assertIn("Owner, 2026-01-01: lowering it.\n\n__Tier:__ routine, because tests check it.", r.stdout)
+        self.assertIn("**Blast radius:** a.md and the docs site.\nThe docs site imports a.md.", r.stdout)
+        self.assertIn("Tier: routine, because it's small.\n```\nOwner: rejected.", r.stdout)  # the example, with its rejection
+        self.assertNotIn("discussed on the call", r.stdout)  # a sentence that starts with "Tier" isn't a Tier line
+        self.assertNotIn("Old scope note", r.stdout)
+
     def test_a_review_shows_its_state(self):
         pr = json.loads(self.pr_file.read_text(encoding="utf-8"))
         pr["reviews"] = [{"author": {"login": "owner"}, "body": "", "submittedAt": "2026-01-01T11:00:00Z",
@@ -387,6 +417,30 @@ class Pr29FixtureTests(unittest.TestCase):
             # Line 137 of skills/implementer/SKILL.md at 811793e, outside every -U3 hunk.
             self.assertIn("says the implementer filed it", r.stdout)
             self.assertIn("2026-12-03T16:14:48Z", r.stdout)  # pass 1's verdict, found offline
+        finally:
+            shutil.rmtree(out.parent, ignore_errors=True)
+
+    def test_a_full_review_after_a_tier_raise_gets_the_whole_diff_and_record(self):
+        # The same pass 2 inputs, sent without --previous as after a tier raise: the packet is pass 1's.
+        out = Path(tempfile.mkdtemp(prefix="reviewer-pr29-")) / "packet.md"
+        try:
+            r = run_script(
+                COLLECT, "--repo", str(ROOT), "--base", PR29_BASE, "--candidate", PR29_CANDIDATE,
+                "--pr", "Kcruickshanks/orca-baseline#29", "--issue", "Kcruickshanks/orca-baseline#28",
+                "--record-pr", f"Kcruickshanks/orca-baseline#29={FIXTURES / 'pr-29.json'}",
+                "--record-issue", f"Kcruickshanks/orca-baseline#28={FIXTURES / 'issue-28.json'}",
+                "--out", str(out),
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("# Review packet: Pass 1", r.stdout)
+            self.assertNotIn("Starting point", r.stdout)
+            self.assertIn("=== Record: everything ===", r.stdout)
+            self.assertIn("2026-12-03T16:09:17Z", r.stdout)  # pass 1's review request, before the verdict
+            self.assertIn("2026-12-03T16:14:48Z", r.stdout)  # pass 1's verdict, kept for its findings
+            # AGENTS.md and the README changed only before pass 1's candidate, so only the full diff has them.
+            self.assertIn("6 files changed", r.stdout)
+            self.assertIn("diff --git a/AGENTS.md b/AGENTS.md", r.stdout)
+            self.assertIn("diff --git a/README.md b/README.md", r.stdout)
         finally:
             shutil.rmtree(out.parent, ignore_errors=True)
 

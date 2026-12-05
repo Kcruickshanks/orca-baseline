@@ -17,6 +17,7 @@ One writer per branch keeps history clean and review manageable. The issue is yo
 
 - Run `gh issue view <N> --json title,body,comments`. The plain view leaves out the comments, which is where scope changes and corrections are recorded. The acceptance criteria define done. If there is no issue, use the owner's written task and confirm the criteria with them first. Ask about anything ambiguous before coding. An `agent-ready` issue (step 7) reaches you without a coordinator, so if its criteria are unclear or need a decision, ask the owner the same way.
 - Read AGENTS.md and the README it points to for setup, verification commands, supported hosts, data rules and design context. Check the Roles section: confirm that you are the implementer for this project, and note who reviews. If the project has no Roles section, ask the owner.
+- Note the issue's tier and blast radius, as the `coordinator` skill's Risk tiers section defines them. The tier picks your reviewer's settings, and the blast radius names the places your self-check and the review follow the change into.
 - Read the decision log, `git log -p` on the paths you will touch, and the code with its tests. Don't silently contradict an earlier decision.
 
 ## 2. Branch from main
@@ -65,6 +66,7 @@ Before every dispatch, the first review and each re-review (step 7), run a self-
 
 - **Observable outcomes.** For each behavioural assumption the change adds or alters, show one observable outcome, not only that a command ran. For example: an argument recorder for how a shell passes quoting or non-ASCII text, a disposable target for what a command does when its object is already gone, or the installed handler with a fake for a partial failure. Name the shell and its version wherever they change the outcome.
 - **Restatements.** Check each consumer, sibling rule and template that restates or depends on what changed, and say what each one now does. Give the places and what they do, not the searches you ran.
+- **Tier.** Read the issue's latest `Tier:` line, since the owner may have changed it. On a routine issue, compare the change as it stands with the high-risk areas and the blast radius rule in the `coordinator` skill's Risk tiers section. If it touches a high-risk area or reaches outside the repo, raise the tier (step 7) before you dispatch.
 - **Gaps.** Anything you couldn't confirm goes under Known gaps. For a host you can't reach, step 4 applies: give the exact check still needed there.
 
 Fill in this request and post it on the pull request. Then start the reviewer that the Roles section names as a supervised Orca worker in a workspace of its own, and give it only the request. It reads everything else itself, which keeps the review independent. Save the request to a file, under a first line that reads `Run the reviewer skill on this review request.`, and run:
@@ -75,7 +77,7 @@ orca orchestration worker-start --agent <reviewer agent id> --model <model> --ef
   --spec-file <review-request.md>
 ```
 
-`<N>` is the pull request number, and each re-review (step 7) raises the pass number in both names. The agent id, model and effort are the reviewer's for this issue, chosen as the Roles section says, and `orca agent installed` lists the ids. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
+`<N>` is the pull request number, and each re-review (step 7) raises the pass number in both names. The agent id, model and effort are the reviewer's for this issue's current tier, chosen as the Roles section says, and `orca agent installed` lists the ids. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
 
 If the reviewer stops on a usage limit, or can't start because of one, tell the owner in this shape, with the reset time when the agent reports one, and wait for the reset:
 
@@ -98,13 +100,13 @@ Hand the request to the owner instead only for a major reason:
 - Change: <pull request link, or repo path and branch if uncommitted>
 - Base: <revision, or "empty" for a new repo>   Candidate: <revision, or "working tree">
 - Previous candidate: <re-reviews only: the Candidate of the request that the last verdict answered, and that request's Base>
-- Contract: <issue link, or the acceptance criteria if there is no issue>
+- Contract: <issue link, or with no issue, the acceptance criteria and the `Tier:` and `Blast radius:` lines, with the tier standard>
 - Verification: <commands, and which ones you ran on which host>
 - Self-check: <each changed behavioural assumption with the outcome you observed, and each place that restates or depends on what changed, with what it now does; on a re-review, you may point to the responses in Review history instead of repeating them>
 - Known gaps: <checks still needed on other hosts, anything the self-check couldn't confirm, anything deliberately left out>
 - Changed outside Git: <re-reviews only: acceptance material that changed since the last pass and that a commit comparison can't show, such as an example or walkthrough in the pull request body, or a clarification on the issue; or "none">
 - Report to: <the pull request, and whoever dispatched the review>
-- Review history: <"first review", or "re-review N of M" with a link to the previous verdict, and each earlier blocking finding, by the reviewer's ID (F1, F2 …), with your triage line (step 7) and your response: how you fixed it, or the evidence for leaving it. Give each fix since the last pass its regression example: the failing condition, and the result you observed at the new candidate, from a focused test if one exists, otherwise a one-off probe. Also give your response to each non-blocking suggestion that changed files>
+- Review history: <"first review", or "re-review N of M", or "full review after a tier raise, pass N of M", with a link to the previous verdict, and each earlier blocking finding, by the reviewer's ID (F1, F2 …), with your triage line (step 7) and your response: how you fixed it, or the evidence for leaving it. Give each fix since the last pass its regression example: the failing condition, and the result you observed at the new candidate, from a focused test if one exists, otherwise a one-off probe. Also give your response to each non-blocking suggestion that changed files>
 ```
 
 Don't merge until the owner says so. The owner reviews the change once it has passed review and decides the merge; step 8 covers what to do when told to merge.
@@ -118,10 +120,27 @@ Triage each blocking finding before you fix anything. Write one line per finding
 - **Follow-up candidate**: real, but outside the issue's scope, so under "Only this issue" you don't fix it here. You file it as its own issue when you report (below).
 - **Take it to the owner**: you disagree with it for another reason, or it questions the acceptance criteria themselves.
 
+A finding that the change is "routed below its tier" isn't triaged: raise the tier (below), since only the owner lowers one.
+
 Fix what you marked to fix, and say how in your response. Minor suggestions are optional. Then:
 
-- **If you fixed anything**, push the fixes and run the self-check (step 6) on them, then dispatch a re-review with the same template and command, in a new worker named for its pass, such as `--name review-pr-<N>-pass2 --display-name "Reviewer: PR #<N> pass 2"`. Fill in Previous candidate and Changed outside Git, and fill in Review history so the new reviewer has the earlier findings, your triage of each one with its evidence, each fix's regression example, and the pass count. The re-reviewer settles your triage of each finding you didn't fix. Don't send the re-review to the earlier worker, which would reuse its session.
+- **If the tier rose since the last pass**, whether you raised it or the owner did, push any fixes and run the self-check (step 6) on them, then dispatch the next pass as "After a raise" below says.
+- **Otherwise, if you fixed anything**, push the fixes and run the self-check (step 6) on them, then dispatch a re-review with the same template and command, in a new worker named for its pass, such as `--name review-pr-<N>-pass2 --display-name "Reviewer: PR #<N> pass 2"`. Fill in Previous candidate and Changed outside Git, and fill in Review history so the new reviewer has the earlier findings, your triage of each one with its evidence, each fix's regression example, and the pass count. The re-reviewer settles your triage of each finding you didn't fix. Don't send the re-review to the earlier worker, which would reuse its session.
 - **If you fixed nothing**, because you triaged every blocking finding away, don't dispatch a re-review. Take the triage, with its evidence, to the owner.
+
+**Raise the tier** when your self-check finds a high-risk area in a routine issue's change, or a reviewer reports the change as routed below its tier. Comment on the issue, so every later launch and review reads the new state:
+
+```text
+Tier: standard (raised from routine), because <high-risk area>.
+Blast radius: <the recorded one, plus the repos, paths or interfaces the discovery adds, and any evidence that isn't available>.
+```
+
+Leave out the `Blast radius:` line if the discovery doesn't widen it. Values the owner approved on the issue already name the tier they're for (the `coordinator` skill, step 3), so the raise comment doesn't list them.
+
+**After a raise**, yours or the owner's. If the owner's raise widens the blast radius without a `Blast radius:` line, such as by naming a caller in another repo, post that line yourself before you dispatch.
+
+1. Dispatch the next pass on the new tier's reviewer, chosen as the Roles section says, as a full review of the current candidate, even when nothing else needed fixing. Leave Previous candidate and Changed outside Git out of the request, so the reviewer reads the whole diff and record as on a first pass, and keep the earlier findings in Review history. The pass counts toward the limit in order: after pass 1, it's pass 2.
+2. If no pass is left, as when the raise comes on the last pass or the issue allows only one, don't dispatch. Stop and send the pass-limit report (below), with this as its first call: `1. Extend the limit so the standard reviewer can fully review <commit>, or accept <commit> without the standard review? Recommended: extend it, because <reason>.`
 
 Don't argue a point back and forth with the reviewer. If you disagree with a blocking finding for a reason other than scope or reachability, a re-reviewer keeps one you triaged, or a finding questions the acceptance criteria themselves, stop and take it to the owner with your evidence; the owner settles it.
 
@@ -134,7 +153,7 @@ When the reviewer approves, or the change still isn't approved after the second 
 
 Don't file notes: your "note it" outcomes and the reviewer's "Outside the supported setup" items. They stay one line each in your report, and the owner says "file it" if one matters.
 
-Write each issue under the coordinator's headings: Goal, Scope, Out of scope, Acceptance criteria (as checkboxes), Verification and Context. State the problem, the evidence, and what's still unknown. Deeper testing is that issue's work, not this change's. Context links this pull request and the review that found it, and says the implementer filed it.
+Write each issue under the coordinator's headings: Goal, Scope, Out of scope, Acceptance criteria (as checkboxes), Verification and Context. State the problem, the evidence, and what's still unknown. Deeper testing is that issue's work, not this change's. Context links this pull request and the review that found it, says the implementer filed it, and records the `Tier:` and `Blast radius:` lines under the coordinator skill's Risk tiers rules. The tier and the `agent-ready` label are decided separately.
 
 Give an issue the `agent-ready` label only if all of these hold:
 
@@ -198,7 +217,7 @@ Keep progress notes in the issue or pull request rather than new documents.
 
 Merge only when the owner tells you to. Then, in order:
 
-1. Read the latest verdict and the current head with `gh pr view <N> --json reviews,comments,headRefOid`. The reviewed commit is the Candidate in the review request that verdict answers, which the verdict should also name. Don't go by the review's `commit.oid`: GitHub records the head at the moment the review is posted, which may be a later push. If the verdict isn't APPROVE, or the reviewed commit is missing, unclear or not `headRefOid`, say so and wait for the owner to confirm the exact head commit. The reviewed commit, or the one the owner confirms, is the one you merge.
+1. Read the latest verdict and the current head with `gh pr view <N> --json reviews,comments,headRefOid`. The reviewed commit is the one the verdict's `Reviewed:` line names for this pull request, and it must be the Candidate in the review request that verdict answers. A review the reviewer's delivery script posted is pinned to that commit, so its `commit.oid` matches too. An older review wasn't pinned: GitHub recorded the head at the moment it was posted, which may be a later push, so don't go by its `commit.oid`. If the verdict comes from a reviewer below the issue's current tier, because the tier rose after it, don't merge: follow step 7's "After a raise", which dispatches the full review, or at the pass limit asks the owner. Otherwise the verdict must be APPROVE, unless the owner has already accepted that exact commit at the pass limit (step 7). If it isn't, or the reviewed commit is missing, unclear, not the request's Candidate or not `headRefOid`, say so and wait for the owner to confirm the exact head commit. The reviewed commit, or the one the owner confirms, is the one you merge.
 2. Merge with `gh pr merge <N> --squash --match-head-commit <that commit>`, so a push after the check stops the merge. If the owner has already merged it, go on to the next step. Confirm that `gh pr view <N> --json state,mergeCommit` shows `MERGED`.
 3. Update the permanent checkout, the first entry in `git worktree list`. If it's on `main` and `git -C <path> status --porcelain` prints nothing, run `git -C <path> pull --ff-only`. Otherwise leave it and tell the owner, unless the project's AGENTS.md says what to do. Then do anything else AGENTS.md lists for after a merge.
 4. Start the issue the owner's merge reply picks, at most one per merge. The pull request carries either a Merging starts line or a Next up block (step 7).

@@ -13,11 +13,28 @@ This repo is the owner's shared agent setup: the role skills and `handoff` in `s
 
 Each session plays one role for one task. The role skills (`coordinator`, `implementer`, `reviewer`) are this repo's own, linked on each machine by `scripts/install_skills.py` (see the README). They read this file and the README for specifics.
 
-Each role lists its model and reasoning effort. Whoever starts a session passes them (for an Orca worker, `--model` and `--effort`), so the session doesn't inherit whatever model an earlier chat used. An issue can set a different model or effort for a role in its task: each value the issue sets takes precedence, and this section supplies any value it leaves out.
+Whoever starts a session passes its model and reasoning effort (for an Orca worker, `--model` and `--effort`), so the session doesn't inherit whatever model an earlier chat used. Each issue records a risk tier, routine or standard, as the `coordinator` skill defines them, and the tier picks the implementer's and the reviewer's settings from this table.
+
+| Tier | Implementer | Reviewer |
+| --- | --- | --- |
+| Routine | `claude-opus-5-5`, xhigh effort | `gpt-6.2-sol`, xhigh effort |
+| Standard | `claude-opus-5-5`, xhigh effort | `gpt-6.2-astra`, xhigh effort |
+
+Each of the implementer's and the reviewer's settings, the model and the effort, comes from the first of these that sets it:
+
+1. a value the owner approved on the issue for its current tier;
+2. the issue's tier row;
+3. the standard row.
+
+A Roles section with no tier table has its role settings treated as the standard row, and a routine issue in such a project uses them. Work with no issue uses the standard row. Raising an issue's tier expires the values approved for the old tier. A running session keeps the settings it started on; later launches for the same task use the recorded tier.
+
+On #34's code fixtures, the routine reviewer reached the standard reviewer's verdicts on 25% to 40% of the quota, but it missed subtler findings, so only routine work uses it. Almost every issue here changes workflow rules, so most are standard.
+
+**High-risk paths**, which make an issue standard whatever its size: everything under `skills/`, including the reviewer's scripts, and `scripts/install_skills.py` and `scripts/new_project.py`, because each reaches every project or machine.
 
 - **Owner / Coordinator**: the human. Sets scope, picks the next task from the agents' ranking, and decides merges, including any new documents. Agents do not self-assign work. Shapes each task into a GitHub issue with a Claude session (`claude-opus-5-5`, high effort) running `coordinator`.
-- **Implementer**: Claude Code (`claude-opus-5-5`, xhigh effort) running `implementer`. Works one issue on a short-lived branch from `main`. One writer per task.
-- **Reviewer**: Codex (`gpt-6.2-astra`, xhigh effort) running `reviewer` in a fresh session with the base and candidate revisions. Reviews the exact diff against the issue and runs the checks this file requires on the candidate. It does not help design the change it reviews. For a code change whose behaviour tests can check, an issue may set `gpt-6.2-sol` (xhigh effort) instead: in #34's code fixtures it reached the same verdicts on 25% to 40% of the quota, but it missed subtler findings, so keep the default for workflow rules, cross-cutting changes and anything risky.
+- **Implementer**: Claude Code running `implementer`, on its tier's row. Works one issue on a short-lived branch from `main`. One writer per task.
+- **Reviewer**: Codex running `reviewer`, on its tier's row, in a fresh session with the base and candidate revisions. Reviews the exact diff against the issue and runs the checks this file requires on the candidate. It does not help design the change it reviews.
 
 ## Sessions
 
