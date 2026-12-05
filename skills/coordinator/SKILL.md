@@ -36,6 +36,7 @@ Shape each part from the owner's words first:
 - **Verification**: the project's verification commands, plus any new test the criteria imply.
 - **Hosts**: if setup, dependencies, paths or subprocesses change, the issue requires updating the instructions for every host the project supports, in the same change.
 - **Supported setup**: if the task must handle more than AGENTS.md and the README document, or may handle less, the issue says so. Otherwise those documents, plus what the existing code already guarantees, define the supported setup, which reviews judge each finding against.
+- **Tier and blast radius**: the risk tier that picks the sessions' settings, and the places the change can affect (Risk tiers, below).
 
 Only the owner approves scope, and they approve it once, with the draft. Settle what the code, the docs and earlier decisions already answer. Keep each choice that's the owner's for the draft, as a question with your recommended answer, rather than asking it on its own.
 
@@ -73,13 +74,33 @@ Use this body:
 <links to the issues, PRs and decisions this builds on>
 ```
 
-Under Context, record the approval and its date, such as "Approved by the owner, 2026-12-03; start held." The implementer ranking the next issues after a merge reads it to tell an issue an implementer can start from one that needs shaping first.
+Under Context, record the tier and the blast radius (Risk tiers), and the approval and its date, such as "Approved by the owner, 2026-12-03; start held." The implementer ranking the next issues after a merge reads the approval to tell an issue an implementer can start from one that needs shaping first.
 
-Reviews stop after three passes by default (see the `reviewer` skill). If the task is risky or unusually large, propose any different review limit, or a different model or effort for a role than the Roles section lists, under Context in the draft, with the reason. The owner approves them with the issue, so don't ask about them separately.
+Reviews stop after three passes by default (see the `reviewer` skill). If the task is risky or unusually large, propose any different review limit, or a different model or effort for a role than its tier selects, under Context in the draft, with the reason. The owner approves them with the issue, for the tier it records, so don't ask about them separately.
 
 ## 4. Flag any decision for the pull request
 
 If the task settles an architectural choice, say so in the issue and add an acceptance criterion: the pull request adds one line to the project's decision log. The decision is then reviewed with the change, and you never edit files outside a branch.
+
+## Risk tiers
+
+Each issue carries a risk tier, which picks its implementer's and reviewer's model and effort from the project's Roles section, and a blast radius, which tells the reviewer where to look. The implementer and the reviewer apply this section too.
+
+- **Routine**: documentation that specifies no behaviour or workflow, or code whose behaviour the project's tests check, that touches no high-risk area and whose blast radius stays inside its own repo.
+- **Standard**: everything else, and the default whenever the tier is doubtful or missing.
+
+**High-risk areas** make an issue standard whatever its size: workflow rules (skills, AGENTS.md, templates), changes that cross components or repos, credentials and permissions, data, migrations, and destructive or irreversible actions, plus the high-risk paths the project's Roles section lists. This list stands on its own: the `agent-ready` conditions and the triage exceptions keep their own wording and purposes.
+
+**The blast radius** is the repos, paths and interfaces the change can affect. Name the concrete ones to inspect, say which evidence isn't available, and state the whole exposure when it's wider, such as "every project using the installed skills". A blast radius outside the issue's repo makes the issue standard.
+
+Record both under Context, each on its own line:
+
+```text
+Tier: <routine or standard>, because <reason>.
+Blast radius: <repos, paths and interfaces>.
+```
+
+The owner's approval of the issue approves both. The issue's tier is its latest `Tier:` line, in its Context or a later comment, and standard if there is none. An implementer raises a routine tier when it finds a high-risk area, and records the raise; only the owner lowers a tier.
 
 ## Hand-off
 

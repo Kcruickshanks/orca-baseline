@@ -390,6 +390,30 @@ class Pr29FixtureTests(unittest.TestCase):
         finally:
             shutil.rmtree(out.parent, ignore_errors=True)
 
+    def test_a_full_review_after_a_tier_raise_gets_the_whole_diff_and_record(self):
+        # The same pass 2 inputs, sent without --previous as after a tier raise: the packet is pass 1's.
+        out = Path(tempfile.mkdtemp(prefix="reviewer-pr29-")) / "packet.md"
+        try:
+            r = run_script(
+                COLLECT, "--repo", str(ROOT), "--base", PR29_BASE, "--candidate", PR29_CANDIDATE,
+                "--pr", "Kcruickshanks/orca-baseline#29", "--issue", "Kcruickshanks/orca-baseline#28",
+                "--record-pr", f"Kcruickshanks/orca-baseline#29={FIXTURES / 'pr-29.json'}",
+                "--record-issue", f"Kcruickshanks/orca-baseline#28={FIXTURES / 'issue-28.json'}",
+                "--out", str(out),
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("# Review packet: Pass 1", r.stdout)
+            self.assertNotIn("Starting point", r.stdout)
+            self.assertIn("=== Record: everything ===", r.stdout)
+            self.assertIn("2026-12-03T16:09:17Z", r.stdout)  # pass 1's review request, before the verdict
+            self.assertIn("2026-12-03T16:14:48Z", r.stdout)  # pass 1's verdict, kept for its findings
+            # AGENTS.md and the README changed only before pass 1's candidate, so only the full diff has them.
+            self.assertIn("6 files changed", r.stdout)
+            self.assertIn("diff --git a/AGENTS.md b/AGENTS.md", r.stdout)
+            self.assertIn("diff --git a/README.md b/README.md", r.stdout)
+        finally:
+            shutil.rmtree(out.parent, ignore_errors=True)
+
 
 FIXTURE_BUILDERS = Path(__file__).resolve().parent / "fixtures"
 SMALL_IDS = {"main": "29500e1dea048a4fb8ad1b5ab6072cca27de9118",

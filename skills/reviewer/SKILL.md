@@ -18,7 +18,7 @@ The writer is too close to the work to see everything. An independent reviewer c
 Each model request re-sends everything the session holds, so every extra request costs again, and what you write costs far more than what you read. After you've read this skill, a pass normally takes four calls:
 
 1. **Collect and verify.** Check out the candidate, run the collector (step 1) and run the request's verification with the check runner (step 3), all in one call. Read the packet whole, in that call's output.
-2. **Follow the change.** Run step 2's searches, and on a re-review each fix's regression example, in one call.
+2. **Follow the change.** Run step 2's searches, and on a re-review each fix's regression example, in one call. On a routine issue, read the `coordinator` skill's Risk tiers section in the same call.
 3. **Settle what's left**, only if call 2 raised a question that the evidence in hand can't answer.
 4. **Write and deliver.** Write the report to a file, then post it with the delivery script and send your report to whoever dispatched you, in one call (step 5).
 
@@ -48,6 +48,7 @@ A large change earns more calls, and there's no ceiling. Within each call:
   Read the items under "Changed outside Git" as well. Read the earlier conversation, earlier requests and long contract comments only when a finding, a criterion you re-check or an unconfirmed starting point needs them, such as a previous verdict that doesn't name the candidate it reviewed. Likewise, read the README at the sections the verification, a re-checked criterion or a finding needs.
 - Note the base and the candidate. With a pull request, the base is where `main` was and the candidate is its head. Without one, use what the request names: a base revision compared with a working tree, or an empty base for a new repo.
 - Note the supported setup: what AGENTS.md, the README and the issue document (the hosts, how the project is installed and run, and the inputs it accepts), plus what the existing code already guarantees. Step 4 judges each finding against it.
+- Note the issue's tier and blast radius: its latest `Tier:` line, in its Context or a later comment, and its `Blast radius:` line. With no issue, the request's Contract field carries them. The `coordinator` skill's Risk tiers section (`<this skill's folder>/../coordinator/SKILL.md`) defines both.
 
 ## 2. Read the whole diff
 
@@ -55,7 +56,7 @@ On a re-review, read what the Re-reviews section describes: the delta once its s
 
 The packet's diff shows each hunk with its whole enclosing section or function. Over its size cap, the packet gives an index of the hunks and saves the full diff to a file; read the ranges you need from it. The collector needs committed revisions. For an uncommitted working tree, `git diff <base>` shows changes to tracked files only, so also list new files with `git status --short` and read the ones that belong to the change, without staging anything. For a new repo, read every file.
 
-**Follow each change to whatever uses it.** For each rule, field, command, function or state the change adds or alters, search the candidate for it: its name, its old and new spellings, and the templates and tests that use it. Read the enclosing section or function at each hit, changed or not. The implementer's list of places that restate or depend on the change is a lead, not the boundary. Batch the searches in one call, and read a small file whole when that costs less than another lookup.
+**Follow each change to whatever uses it.** For each rule, field, command, function or state the change adds or alters, search the candidate for it: its name, its old and new spellings, and the templates and tests that use it. Read the enclosing section or function at each hit, changed or not. Also read each place the issue's blast radius names. The implementer's list of places that restate or depend on the change is a lead, not the boundary. Batch the searches in one call, and read a small file whole when that costs less than another lookup.
 
 Check, in this order:
 
@@ -64,6 +65,7 @@ Check, in this order:
 - **Data safety**: test data and credentials follow the rules in AGENTS.md.
 - **Scope**: nothing unrelated rides along.
 - **Hosts**: if setup, paths, dependencies or subprocesses changed, the instructions for every supported host were updated together, and each host's check was run or named.
+- **Tier**: on a routine issue, the change touches none of the high-risk areas in the Risk tiers section and stays inside its repo. If it does touch one, report the blocking finding "routed below its tier: <area>", even when the change has no other defect, on any pass, re-reviews included. It needs no reachability check (step 4), because the routing is the defect.
 
 ## 3. Verify the candidate
 
@@ -104,6 +106,7 @@ Use this format:
 
 ```text
 Verdict: APPROVE | CHANGES REQUESTED
+Reviewed: <owner>/<repo>#<N> at <full commit id>   (one line per pull request: the candidate you reviewed)
 Summary: <one sentence: the main reason for the verdict>
 Host: <where you ran checks>
 Checked: one line per criterion, with the evidence
@@ -114,7 +117,7 @@ Checks still needed: exact commands for hosts you couldn't use
 New issues for the owner: re-reviews only; unrelated defects noticed for the first time
 ```
 
-On a re-review, fill in Checked as the Re-reviews section says instead of one line per criterion.
+On a re-review, fill in Checked as the Re-reviews section says instead of one line per criterion. Each `Reviewed:` line names the same commit you pin that pull request's review to below, so the merge can check it against the head.
 
 Keep it short. Give each finding once, with its evidence and links, and don't restate the request or narrate what you did.
 
@@ -137,9 +140,9 @@ Send findings back to the writer, through the owner or coordinator if you have n
 
 ## Re-reviews
 
-On a re-review, check that each earlier blocking finding is fixed and that the fixes broke nothing else. Only two things can block: an earlier finding that is still open, or a problem the fixes introduced, which goes through step 4 like any other finding. Don't reopen points you accepted or add new preferences. If you notice an unrelated defect you missed before, list it under "New issues for the owner" rather than as blocking; the owner decides whether it belongs in this change or a follow-up issue.
+On a re-review, check that each earlier blocking finding is fixed and that the fixes broke nothing else. Only three things can block: an earlier finding that is still open, a problem the fixes introduced, which goes through step 4 like any other finding, or a change routed below its tier (step 2). Don't reopen points you accepted or add new preferences. If you notice an unrelated defect you missed before, list it under "New issues for the owner" rather than as blocking; the owner decides whether it belongs in this change or a follow-up issue.
 
-A re-review checks what changed since the last reviewed candidate and carries the rest forward. In place of step 2's full read, step 3's full verification and step 5's line per criterion, work through the following. Pass 1 always gets the full review.
+A re-review checks what changed since the last reviewed candidate and carries the rest forward. In place of step 2's full read, step 3's full verification and step 5's line per criterion, work through the following. Pass 1 always gets the full review. So does a later pass whose request has no Previous candidate, as after a tier raise: review it as pass 1, without `--previous`, and also settle each earlier finding its Review history lists.
 
 - **Confirm the starting point.** The request's Previous candidate should match the Candidate of the request that the last verdict answered, be an ancestor of the new candidate (`git merge-base --is-ancestor <previous candidate> <candidate>` succeeds), and share its base. The packet reports the ancestry and base checks; compare its previous candidate with the one the last verdict names. If any of that fails, or there's no comparable reviewed snapshot, as after a review of a working tree, say why, and don't use a delta. Read the whole diff as in step 2, with the items under "Changed outside Git", judge afresh each criterion whose earlier evidence you can't tie to the new candidate, and run the checks that judgment needs. A current failure you demonstrate there can block. Triage settled in an earlier pass stays settled, and an earlier defect you can show is unrelated to the fixes still goes under "New issues for the owner".
 - **Read the delta.** Once the starting point is confirmed, read the packet's delta (`<previous candidate>..<candidate>`, each hunk in its whole section or function) and each item under "Changed outside Git" in the request. Confirm that the delta holds only fixes and the responses the review history declares. Review anything else in it as you would in pass 1; a problem there counts as one the fixes introduced.
