@@ -342,6 +342,31 @@ class CollectRecordTests(unittest.TestCase):
         self.assertIn("Older review, rewritten later", r.stdout)  # includesCreatedEdit said false
         self.assertIn("edited after the verdict", r.stdout)
 
+    def test_a_rereview_shows_tier_lines_from_issue_comments_before_the_verdict(self):
+        # The owner lowered the tier, and later widened the blast radius, before the verdict. A re-review
+        # leaves those comments out, so their Tier and Blast radius lines must still reach the packet.
+        issue = json.loads(self.issue_file.read_text(encoding="utf-8"))
+        issue["body"] += "\n## Context\n**Tier: standard**, because it was doubtful.\n"
+        issue["comments"] += [
+            {"author": {"login": "owner"}, "body": "Owner, 2026-01-01: lowering it.\n\nTier: routine, because tests check it.",
+             "createdAt": "2026-01-01T09:00:00Z", "url": "https://github.com/acme/widgets/issues/3#issuecomment-10"},
+            {"author": {"login": "owner"}, "body": "**Blast radius:** a.md and the docs site.\nOther text.",
+             "createdAt": "2026-01-01T10:30:00Z", "url": "https://github.com/acme/widgets/issues/3#issuecomment-11"},
+            {"author": {"login": "owner"}, "body": "Tier and blast radius: discussed on the call.",
+             "createdAt": "2026-01-01T10:40:00Z", "url": "https://github.com/acme/widgets/issues/3#issuecomment-12"},
+        ]
+        self.issue_file.write_text(json.dumps(issue), encoding="utf-8")
+        r = self.collect("--previous", self.previous,
+                         "--verdict", "https://github.com/acme/widgets/pull/7#pullrequestreview-6173686335")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Tier and blast radius lines in earlier issue comments", r.stdout)
+        self.assertIn("issuecomment-10 (owner, 2026-01-01T09:00:00Z): Tier: routine, because tests check it.", r.stdout)
+        self.assertIn("issuecomment-11 (owner, 2026-01-01T10:30:00Z): **Blast radius:** a.md and the docs site.", r.stdout)
+        self.assertNotIn("lowering it", r.stdout)  # only the lines, not the whole comment
+        self.assertNotIn("Other text.", r.stdout)
+        self.assertNotIn("discussed on the call", r.stdout)  # a sentence that starts with "Tier" isn't a Tier line
+        self.assertNotIn("Old scope note", r.stdout)
+
     def test_a_review_shows_its_state(self):
         pr = json.loads(self.pr_file.read_text(encoding="utf-8"))
         pr["reviews"] = [{"author": {"login": "owner"}, "body": "", "submittedAt": "2026-01-01T11:00:00Z",

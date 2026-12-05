@@ -43,12 +43,13 @@ A large change earns more calls, and there's no ceiling. Within each call:
   - the verdict the request links as the previous one;
   - everything posted or edited on each pull request and the issue at or after that verdict, which is where new owner decisions and scope changes appear;
   - each pull request's body unless it's unchanged since that verdict, and links to earlier comments edited at a time the collector can't tell;
+  - the `Tier:` and `Blast radius:` lines from the issue's earlier comments;
   - the issue, with its acceptance criteria.
 
   Read the items under "Changed outside Git" as well. Read the earlier conversation, earlier requests and long contract comments only when a finding, a criterion you re-check or an unconfirmed starting point needs them, such as a previous verdict that doesn't name the candidate it reviewed. Likewise, read the README at the sections the verification, a re-checked criterion or a finding needs.
 - Note the base and the candidate. With a pull request, the base is where `main` was and the candidate is its head. Without one, use what the request names: a base revision compared with a working tree, or an empty base for a new repo.
 - Note the supported setup: what AGENTS.md, the README and the issue document (the hosts, how the project is installed and run, and the inputs it accepts), plus what the existing code already guarantees. Step 4 judges each finding against it.
-- Note the issue's tier and blast radius: its latest `Tier:` line, in its Context or a later comment, and its `Blast radius:` line. With no issue, the request's Contract field carries them. The `coordinator` skill's Risk tiers section (`<this skill's folder>/../coordinator/SKILL.md`) defines both.
+- Note the issue's tier and blast radius: its latest `Tier:` and `Blast radius:` lines, in its Context or a later comment, which the packet always shows. With no issue, the request's Contract field carries them. The `coordinator` skill's Risk tiers section (`<this skill's folder>/../coordinator/SKILL.md`) defines both.
 
 ## 2. Read the whole diff
 

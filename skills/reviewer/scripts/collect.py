@@ -13,7 +13,8 @@ The packet holds, in order:
 - the record: on pass 1, each pull request's body, comments and reviews (with
   each review's state) and the issue's comments; on a re-review, the previous
   verdict and everything posted or edited at or after it, using GitHub's edit
-  times, with any earlier comment edited at an unknown time listed by link;
+  times, with any earlier comment edited at an unknown time listed by link,
+  and the `Tier:` and `Blast radius:` lines of the issue's earlier comments;
 - the diff, each hunk with its whole enclosing section or function
   (`git diff -W`). A re-review shows previous..candidate once its starting
   point holds, and base...candidate otherwise. Over the size cap, the packet
@@ -73,6 +74,7 @@ ATTRIBUTES = "\n".join(
 ) + "\n"
 
 LF = chr(10)  # saved files keep Unix line endings on every host
+TIER_LINE = re.compile(r"^\W*(?:Tier|Blast radius)\W*:")  # `Tier: routine`, `**Blast radius:** ...`
 PR_FIELDS = "title,body,url,comments,reviews"
 ISSUE_FIELDS = "title,body,url,comments"
 
@@ -402,6 +404,15 @@ def main() -> int:
         lines.append("--- Posted or edited after the verdict\n" if later else "--- Posted or edited after the verdict: nothing\n")
         for e, note in later:
             lines.append(heading(e, note) + e["body"].strip() + "\n")
+        # An issue's tier and blast radius are its latest Tier: and Blast radius: lines, which may sit in a
+        # comment from before the verdict, so every pass gets them.
+        shown = {e["url"] for e, _ in later}
+        records = [(e, line.strip()) for e in (entries(issue_data, *issue) if issue_data else [])
+                   if e["url"] not in shown for line in e["body"].splitlines() if TIER_LINE.match(line)]
+        if records:
+            lines.append("--- Tier and blast radius lines in earlier issue comments (the latest of each applies)\n")
+            for e, line in records:
+                lines.append(f"- {e['url']} ({e['author']}, {e['time']}): {line}\n")
         if flagged:
             lines.append("--- Earlier comments edited at an unknown time (read one if it matters)\n")
             for e in flagged:

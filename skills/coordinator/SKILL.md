@@ -100,7 +100,7 @@ Tier: <routine or standard>, because <reason>.
 Blast radius: <repos, paths and interfaces>.
 ```
 
-The owner's approval of the issue approves both. The issue's tier is its latest `Tier:` line, in its Context or a later comment, and standard if there is none. An implementer raises a routine tier when it finds a high-risk area, and records the raise; only the owner lowers a tier.
+The owner's approval of the issue approves both. The issue's tier and blast radius are its latest `Tier:` and `Blast radius:` lines, in its Context or a later comment, and the tier is standard if there is none. An implementer raises a routine tier when it finds a high-risk area, and records the raise; only the owner lowers a tier.
 
 ## Hand-off
 
