@@ -11,6 +11,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,6 +41,7 @@ def write(path: Path, text: str) -> None:
 class InstructionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="install-instructions-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = self.tmp / "home"
         self.claude = self.home / ".claude" / "CLAUDE.md"
         self.codex = self.home / ".codex" / "AGENTS.md"
@@ -48,7 +50,8 @@ class InstructionTests(unittest.TestCase):
         self.section = self.tmp / "checkout" / "talking-to-the-owner.md"
         write(self.section, SECTION_TEXT)
         self.profiles = self.tmp / "orca" / "claude-profiles"
-        env = {k: v for k, v in os.environ.items() if k != "CODEX_HOME"}
+        self.on_path: dict[str, str] = {}
+        env ={k: v for k, v in os.environ.items() if k != "CODEX_HOME"}
         for patch in (
             mock.patch.object(Path, "home", return_value=self.home),
             mock.patch.dict(os.environ, env, clear=True),
@@ -56,6 +59,8 @@ class InstructionTests(unittest.TestCase):
             mock.patch.object(installer, "linked_worktree", return_value=(False, None)),
             mock.patch.object(installer, "orca_profiles_root", return_value=self.profiles),
             mock.patch.object(os.path, "expanduser", side_effect=self.expanduser),
+            # No tool counts as installed through PATH unless a test says so.
+            mock.patch.object(installer.shutil, "which", side_effect=lambda name: self.on_path.get(name)),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -145,19 +150,90 @@ class InstructionTests(unittest.TestCase):
         self.assertIn("skipped   codex instructions: not installed on this machine", out)
         self.assertEqual(installer.instruction_report()[1], [("codex instructions", "not installed on this machine")])
 
-    def test_codex_home_and_the_override_file_are_honoured(self) -> None:
+    def test_codex_home_is_honoured_and_an_override_is_left_alone(self) -> None:
         other = self.tmp / "codex-home"
         write(other / "AGENTS.override.md", "Override rules.\n")
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(other)}):
             self.install()
-            self.assertIn("Big picture first", read(other / "AGENTS.override.md"))
-            self.assertFalse((other / "AGENTS.md").exists())
-            self.assertFalse(self.codex.exists())
-        # An empty override is skipped, as Codex skips it.
-        write(other / "AGENTS.override.md", "")
-        with mock.patch.dict(os.environ, {"CODEX_HOME": str(other)}):
-            self.install()
+            # AGENTS.md always gets the section, because Orca copies that file into a managed account's home.
             self.assertIn("Big picture first", read(other / "AGENTS.md"))
+            self.assertEqual(read(other / "AGENTS.override.md"), "Override rules.\n")
+            self.assertFalse(self.codex.exists())
+            # An override with content hides AGENTS.md from Codex, so the check names it.
+            self.assertEqual(installer.codex_override(other), other / "AGENTS.override.md")
+        write(other / "AGENTS.override.md", " \n")
+        self.assertIsNone(installer.codex_override(other))  # Codex skips an empty override.
+
+    def test_a_write_that_fails_leaves_the_original_file(self) -> None:
+        write(self.claude, CLAUDE_RULES)
+        with mock.patch.object(installer.os, "replace", side_effect=OSError("disk full")):
+            problems, out = self.install()
+        self.assertEqual(problems, 2, out)
+        self.assertIn("conflict  claude instructions:", out)
+        self.assertEqual(read(self.claude), CLAUDE_RULES)
+        self.assertFalse(self.codex.exists())
+        leftovers = [p.name for p in (self.home / ".claude").iterdir()] + [p.name for p in (self.home / ".codex").iterdir()]
+        self.assertEqual(leftovers, ["CLAUDE.md"])  # No temporary file is left behind.
+
+    def test_a_linked_instructions_file_stays_a_link(self) -> None:
+        real = self.tmp / "dotfiles" / "CLAUDE.md"
+        write(real, CLAUDE_RULES)
+        try:
+            self.claude.symlink_to(real)
+        except OSError:
+            self.skipTest("this host can't create a symlink without extra rights")
+        self.install()
+        self.assertTrue(self.claude.is_symlink())
+        self.assertIn(self.import_line(), read(real))
+
+    def test_a_tool_on_path_counts_as_installed_before_its_first_launch(self) -> None:
+        (self.home / ".codex").rmdir()
+        self.on_path["codex"] = "/usr/local/bin/codex"
+        problems, out = self.install()
+        self.assertEqual(problems, 0, out)
+        self.assertIn("Big picture first", read(self.codex))
+
+    def test_a_file_that_ends_inside_a_code_block_is_reported(self) -> None:
+        unclosed = CLAUDE_RULES + "\n```sh\necho example\n"
+        write(self.claude, unclosed)
+        problems, out = self.install()
+        self.assertEqual(problems, 1, out)
+        self.assertIn("code block", out)
+        self.assertEqual(read(self.claude), unclosed)
+        # A block that already sits inside a code block fails the check, because Claude reads it as code.
+        write(self.claude, CLAUDE_RULES + "\n```\n" + installer.with_block("", self.import_line()) + "```\n")
+        ok, label = installer.holds_section("claude", self.claude, self.import_line())
+        self.assertFalse(ok)
+        self.assertIn("code block", label)
+
+    def test_a_missing_section_file_is_reported(self) -> None:
+        (self.home / ".codex").rmdir()
+        self.install()
+        self.section.unlink()
+        self.assertIn((False, f"claude instructions: the section file {self.section} is missing"), self.report())
+        problems, out = self.install()
+        self.assertEqual(problems, 1, out)
+        self.assertIn("is missing", out)
+
+    def test_uninstall_fails_on_broken_markers(self) -> None:
+        broken = CLAUDE_RULES + "\n" + installer.BEGIN + "\nhalf a block\n"
+        write(self.claude, broken)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = installer.uninstall_instructions(dry_run=False)
+        self.assertEqual(result, 1)
+        self.assertEqual(read(self.claude), broken)
+
+    def test_registering_a_tool_is_enough_to_install_and_check_it(self) -> None:
+        gemini = self.home / ".gemini" / "GEMINI.md"
+        (self.home / ".gemini").mkdir()
+        tools = installer.instruction_tools()
+        tools["gemini"] = (self.home / ".gemini", "gemini", gemini, "import")
+        with mock.patch.object(installer, "instruction_tools", return_value=tools):
+            problems, out = self.install()
+            self.assertEqual(problems, 0, out)
+            self.assertIn(self.import_line(), read(gemini))
+            self.assertIn((True, f"gemini instructions: {gemini} loads {self.section}"), self.report())
 
     def test_a_path_with_a_space_is_escaped_for_claude(self) -> None:
         spaced = self.tmp / "my checkout" / "talking-to-the-owner.md"

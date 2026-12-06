@@ -259,15 +259,13 @@ def codex_home() -> Path:
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
-def codex_instructions(home: Path) -> Path:
-    """The global file Codex reads: AGENTS.override.md if it has any content, otherwise AGENTS.md."""
+def codex_override(home: Path) -> Path | None:
+    """AGENTS.override.md if it has content. Codex then reads it instead of AGENTS.md, which hides the section."""
     override = home / "AGENTS.override.md"
     try:
-        if override.read_bytes().strip():
-            return override
+        return override if override.read_bytes().strip() else None
     except OSError:
-        pass
-    return home / "AGENTS.md"
+        return None
 
 
 def claude_import(section: Path | None = None) -> str:
@@ -275,14 +273,32 @@ def claude_import(section: Path | None = None) -> str:
     return "@" + (section or SECTION).as_posix().replace(" ", "\\ ")
 
 
+def instruction_tools() -> dict[str, tuple[Path, str, Path, str]]:
+    """Tools whose global instructions get the section: name -> (folder, command, instructions file, how).
+
+    `how` is "import" for a tool that loads a file named on an `@path` line, as Claude Code does, and
+    "copy" for one that can't, as Codex can't, which gets the section's text instead. A tool counts as
+    installed when its folder exists or its command is on PATH, so a new machine gets the section
+    before the tool's first launch. To add a tool, add it here.
+    """
+    home = Path.home()
+    return {
+        "claude": (home / ".claude", "claude", home / ".claude" / "CLAUDE.md", "import"),
+        # Always AGENTS.md: Orca copies that file into a managed Codex account's home.
+        "codex": (codex_home(), "codex", codex_home() / "AGENTS.md", "copy"),
+    }
+
+
 def instruction_files() -> dict[str, tuple[Path, str]]:
-    """Each installed tool's global instructions file, with what its block should hold."""
-    files: dict[str, tuple[Path, str]] = {}
-    if (Path.home() / ".claude").is_dir():
-        files["claude"] = (Path.home() / ".claude" / "CLAUDE.md", claude_import())
-    if codex_home().is_dir():
-        files["codex"] = (codex_instructions(codex_home()), SECTION.read_text(encoding="utf-8").strip())
-    return files
+    """Each installed tool's global instructions file, with what its block should hold.
+
+    Raises FileNotFoundError when the section file is missing.
+    """
+    if not SECTION.is_file():
+        raise FileNotFoundError(f"the section file {SECTION} is missing")
+    text = SECTION.read_text(encoding="utf-8").strip()
+    hows = {name: how for name, (_, _, _, how) in instruction_tools().items()}
+    return {name: (path, claude_import() if hows[name] == "import" else text) for name, path in installed_tools().items()}
 
 
 def read_kept(path: Path) -> str:
@@ -292,9 +308,34 @@ def read_kept(path: Path) -> str:
 
 
 def write_kept(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as f:
-        f.write(text)
+    """Replace a file's text without risking it: write a temporary file beside it, then swap it in.
+
+    A failed or interrupted write leaves the original whole. A linked file stays linked, because the
+    swap happens at the link's target.
+    """
+    target = path.resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f"{target.name}.orca-baseline-{os.getpid()}.tmp")
+    try:
+        with temporary.open("w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if target.exists():
+            shutil.copymode(target, temporary)
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def in_code_block(lines: list[str], index: int) -> bool:
+    """True when line `index` falls inside a fenced code block, where Claude Code doesn't read imports."""
+    fence = None
+    for line in lines[:index]:
+        mark = line.lstrip(" ")[:3]
+        if len(line) - len(line.lstrip(" ")) < 4 and mark in ("```", "~~~"):
+            fence = mark if fence is None else (None if mark == fence else fence)
+    return fence is not None
 
 
 def find_block(lines: list[str]) -> tuple[int, int] | None:
@@ -320,11 +361,16 @@ def with_block(text: str, body: str) -> str:
     block = nl.join([BEGIN, *body.split("\n"), END]) + nl
     lines = text.splitlines(keepends=True)
     span = find_block(lines)
+    if in_code_block(lines, span[0] if span else len(lines)):
+        raise BlockError(INSIDE_CODE)
     if span:
         return "".join(lines[: span[0]]) + block + "".join(lines[span[1] + 1 :])
     if not text:
         return block
     return text + ("" if text.endswith("\n") else nl) + nl + block
+
+
+INSIDE_CODE = "the block would sit inside a fenced code block, where it's read as code, so close that block and rerun"
 
 
 def without_block(text: str) -> str:
@@ -339,6 +385,15 @@ def without_block(text: str) -> str:
     return "".join(lines[:start]) + "".join(lines[end + 1 :])
 
 
+def installed_tools() -> dict[str, Path]:
+    """Each installed tool's global instructions file. See instruction_tools()."""
+    return {
+        name: path
+        for name, (folder, command, path, _) in instruction_tools().items()
+        if folder.is_dir() or shutil.which(command)
+    }
+
+
 def install_instructions(dry_run: bool) -> int:
     """Put the section into each installed tool's global instructions. Refuses from a linked git worktree."""
     worktree, checkout = linked_worktree()
@@ -348,9 +403,14 @@ def install_instructions(dry_run: bool) -> int:
             f"{REPO} is a git worktree. The global instructions would load the section from it until it is removed, "
             f"so nothing was changed. Run the installer from the permanent checkout{where}"
         )
+    try:
+        files = instruction_files()
+    except FileNotFoundError as error:
+        for agent, path in installed_tools().items():
+            print(f"conflict  {agent} instructions: {path}: {error}")
+        return len(installed_tools())
     problems = 0
-    files = instruction_files()
-    for agent in ("claude", "codex"):
+    for agent in instruction_tools():
         if agent not in files:
             print(f"skipped   {agent} instructions: not installed on this machine")
             continue
@@ -358,16 +418,15 @@ def install_instructions(dry_run: bool) -> int:
         try:
             old = read_kept(path) if path.exists() else ""
             new = with_block(old, body)
+            if new == old:
+                print(f"ok        {agent} instructions: {path}")
+                continue
+            print(f"{'update' if block_body(old) is not None else 'add':9s} {agent} instructions: {path}")
+            if not dry_run:
+                write_kept(path, new)
         except (OSError, UnicodeDecodeError, BlockError) as error:
             print(f"conflict  {agent} instructions: {path}: {error}")
             problems += 1
-            continue
-        if new == old:
-            print(f"ok        {agent} instructions: {path}")
-            continue
-        print(f"{'update' if block_body(old) is not None else 'add':9s} {agent} instructions: {path}")
-        if not dry_run:
-            write_kept(path, new)
     return problems
 
 
@@ -376,19 +435,19 @@ def uninstall_instructions(dry_run: bool) -> int:
     if linked_worktree()[0]:
         print("skipped   instructions: run --uninstall from the permanent checkout to remove the section")
         return 0
-    home = Path.home()
-    for agent, path in (("claude", home / ".claude" / "CLAUDE.md"), ("codex", codex_instructions(codex_home()))):
+    problems = 0
+    for agent, (_, _, path, _) in instruction_tools().items():
         try:
             old = read_kept(path) if path.is_file() else ""
             new = without_block(old)
+            if new != old:
+                print(f"remove    {agent} instructions: {path}")
+                if not dry_run:
+                    write_kept(path, new)
         except (OSError, UnicodeDecodeError, BlockError) as error:
             print(f"conflict  {agent} instructions: {path}: {error}")
-            continue
-        if new != old:
-            print(f"remove    {agent} instructions: {path}")
-            if not dry_run:
-                write_kept(path, new)
-    return 0
+            problems += 1
+    return 1 if problems else 0
 
 
 def holds_section(agent: str, path: Path, body: str) -> tuple[bool, str]:
@@ -396,14 +455,17 @@ def holds_section(agent: str, path: Path, body: str) -> tuple[bool, str]:
     if not path.is_file():
         return False, f"{label} doesn't exist; run the installer"
     try:
-        current = block_body(read_kept(path))
+        lines = read_kept(path).splitlines()
+        span = find_block(lines)
     except (OSError, UnicodeDecodeError, BlockError) as error:
         return False, f"{label}: {error}"
-    if current is None:
+    if span is None:
         return False, f"{label} doesn't load the section; run the installer"
-    if current != body:
+    if "\n".join(lines[span[0] + 1 : span[1]]) != body:
         return False, f"{label} holds an out-of-date copy of the section; run the installer"
-    return True, f"{label} loads {SECTION}" if agent == "claude" else f"{label} holds the current section"
+    if in_code_block(lines, span[0]):
+        return False, f"{label}: {INSIDE_CODE}"
+    return True, f"{label} loads {SECTION}" if body == claude_import() else f"{label} holds the current section"
 
 
 def imports(text: str, target: Path) -> bool:
@@ -421,8 +483,11 @@ def instruction_report() -> tuple[list[tuple[bool, str]], list[tuple[str, str]]]
     """Whether each installed tool's global instructions load the current section, and the checks skipped."""
     results: list[tuple[bool, str]] = []
     skipped: list[tuple[str, str]] = []
-    files = instruction_files()
-    for agent in ("claude", "codex"):
+    try:
+        files = instruction_files()
+    except FileNotFoundError as error:
+        return [(False, f"{agent} instructions: {error}") for agent in installed_tools()], skipped
+    for agent in instruction_tools():
         if agent in files:
             results.append(holds_section(agent, *files[agent]))
         else:
@@ -431,7 +496,7 @@ def instruction_report() -> tuple[list[tuple[bool, str]], list[tuple[str, str]]]
     root = orca_profiles_root()
     if "claude" in files and root.is_dir():
         claude_md, body = files["claude"]
-        claude_ok = results[0][0]
+        claude_ok = holds_section("claude", claude_md, body)[0]
         for profile in sorted(p / "home" / "CLAUDE.md" for p in root.iterdir() if (p / "home").is_dir()):
             label = f"orca claude profile: {profile}"
             try:
@@ -500,7 +565,10 @@ def check() -> int:
         skip(label, reason)
 
     codex = shutil.which("codex")
-    files = instruction_files()
+    try:
+        files = instruction_files()
+    except FileNotFoundError:
+        files = {}  # instruction_report() already failed each tool for the missing section.
     if codex is None:
         skip("codex catalog", "codex is not on PATH")
         if "codex" in files:
@@ -513,7 +581,12 @@ def check() -> int:
             for skill in skills:
                 report(codex_lists(catalog, skill.name), f"codex catalog lists {skill.name} from {folders['shared']}")
             if "codex" in files:
-                report(prompt_holds(catalog, files["codex"][1]), f"codex prompt input holds the section from {files['codex'][0]}")
+                holds = prompt_holds(catalog, files["codex"][1])
+                label = f"codex prompt input holds the section from {files['codex'][0]}"
+                override = codex_override(codex_home())
+                if not holds and override:
+                    label += f" (Codex reads {override} instead; remove it or copy the section into it)"
+                report(holds, label)
 
     print(f"\n{len(failed)} failed, {len(skipped)} skipped.")
     if skipped:
