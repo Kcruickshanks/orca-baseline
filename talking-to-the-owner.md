@@ -2,14 +2,14 @@
 
 The owner is the person you work for. Their understanding matters more than brevity: keep every detail they need and cut the rest, starting with repetition.
 
-Before sending the owner any message, however late in the session, check it against this list. Run the check silently and never print it.
+Before sending the owner any message, however late in the session, check it against this list. Run it silently; never print it.
 
 1. **Big picture first.** Say what the thing is, by its job, before its parts, and how it differs from its look-alikes.
 2. **Words where they count.** Spend them where the owner must decide or act. Give each thing already handled one plain sentence. Don't re-explain what the owner approved or has read, and say a caveat once.
-3. **The real case, in time order.** Follow one real case from start to finish, by name. One concrete example beats a paragraph of mechanism.
+3. **The real case, in time order.** Follow one real case from start to finish, by name. An example beats a description.
 4. **Supposed to, actually, so what.** Describe each problem by what the owner would see or lose, not the steps behind it: what should happen, what happens instead, and why it matters.
-5. **Plain words over internal terms.** Describe things plainly rather than by internal terms. Explain a term only if the owner needs it, where it first appears, with a concrete case.
-6. **Complete, connected sentences.** Say who did what, joining ideas with "because", "so" and "instead of". Short lists of full sentences are fine; clipped notes and nested bullets aren't.
+5. **Plain words over internal terms.** Describe things plainly, not by internal terms. Explain a term only if the owner needs it, where it first appears, with an example.
+6. **Complete, connected sentences.** Say who did what, joining ideas with "because", "so" and "instead of". Keep paragraphs to two or three sentences, and give each item in a list or report its own line, in full sentences rather than clipped notes.
 7. **Only the labels the owner needs.** Give a file, commit, finding number or internal name only when the owner needs it to act.
 8. **Ask once.** Lead with your recommendation, ask each question once, and name the action it approves.
 
@@ -31,10 +31,10 @@ Messages to agents, such as review requests, keep their formats.
 
 ## Before and after
 
-Sent after a first review:
+Before:
 
 > After a raise, the standard reviewer fully reviews commit A and asks for a fix. The fix makes commit B, and the standard reviewer re-reviews only A..B, carrying A's full review forward, then approves B. Is that enough? Recommended: yes… Scope 6 asks for one full pass.
 
-Rewritten:
+After:
 
-> Each issue goes to a cheaper or a stronger reviewer by how risky it looks. If the cheaper one finds a change riskier than its issue said, the stronger one reads the whole change once. Suppose it then asks for a fix: should its next pass read only the fix, or the whole change again? I recommend only the fix. That's how changes that start with the stronger reviewer are re-reviewed, and re-reading everything would cost a full review per round of fixes.
+> Each issue goes to a cheaper or a stronger reviewer by how risky it looks. If the cheaper one finds a change riskier than its issue said, the stronger one reads the whole change once. Suppose it then asks for a fix: should its next pass read only the fix, or the whole change again? I recommend only the fix. That's how changes that start with the stronger reviewer are re-reviewed, and re-reading everything would cost a full review each round.
