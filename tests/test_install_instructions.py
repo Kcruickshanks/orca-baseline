@@ -150,23 +150,31 @@ class InstructionTests(unittest.TestCase):
         self.assertIn("skipped   codex instructions: not installed on this machine", out)
         self.assertEqual(installer.instruction_report()[1], [("codex instructions", "not installed on this machine")])
 
-    def test_codex_home_is_honoured_and_an_override_is_left_alone(self) -> None:
+    def test_an_override_and_the_real_codex_home_get_the_section_too(self) -> None:
         other = self.tmp / "codex-home"
         write(other / "AGENTS.override.md", "Override rules.\n")
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(other)}):
-            self.install()
-            # AGENTS.md always gets the section, because Orca copies that file into a managed account's home.
+            problems, out = self.install()
+            self.assertEqual(problems, 0, out)
+            # Codex reads the override when it has content, so it gets the section, after its own rules.
+            override = read(other / "AGENTS.override.md")
+            self.assertTrue(override.startswith("Override rules.\n"), override)
+            self.assertIn("Big picture first", override)
+            # AGENTS.md beside it, and the real ~/.codex/AGENTS.md that Orca copies to managed accounts.
             self.assertIn("Big picture first", read(other / "AGENTS.md"))
+            self.assertIn("Big picture first", read(self.codex))
+            self.assertTrue(all(ok for ok, _ in self.report()), self.report())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(installer.uninstall_instructions(dry_run=False), 0)
             self.assertEqual(read(other / "AGENTS.override.md"), "Override rules.\n")
-            self.assertFalse(self.codex.exists())
-            # An override with content hides AGENTS.md from Codex, so the check names it.
-            self.assertEqual(installer.codex_override(other), other / "AGENTS.override.md")
+            self.assertNotIn("Big picture first", read(other / "AGENTS.md") + read(self.codex))
         write(other / "AGENTS.override.md", " \n")
         self.assertIsNone(installer.codex_override(other))  # Codex skips an empty override.
 
     def test_a_write_that_fails_leaves_the_original_file(self) -> None:
         write(self.claude, CLAUDE_RULES)
-        with mock.patch.object(installer.os, "replace", side_effect=OSError("disk full")):
+        with mock.patch.object(installer, "replace_file", side_effect=OSError("disk full")):
             problems, out = self.install()
         self.assertEqual(problems, 2, out)
         self.assertIn("conflict  claude instructions:", out)
@@ -174,6 +182,27 @@ class InstructionTests(unittest.TestCase):
         self.assertFalse(self.codex.exists())
         leftovers = [p.name for p in (self.home / ".claude").iterdir()] + [p.name for p in (self.home / ".codex").iterdir()]
         self.assertEqual(leftovers, ["CLAUDE.md"])  # No temporary file is left behind.
+
+    def test_a_file_named_like_a_temporary_file_is_left_alone(self) -> None:
+        write(self.claude, CLAUDE_RULES)
+        bystanders = [self.claude.with_name(f"CLAUDE.md.orca-baseline-{os.getpid()}.tmp"), self.claude.with_name(".CLAUDE.md.tmp")]
+        for path in bystanders:
+            write(path, "someone else's file\n")
+        self.install()
+        for path in bystanders:
+            self.assertEqual(read(path), "someone else's file\n")
+        self.assertIn(self.import_line(), read(self.claude))
+
+    @unittest.skipUnless(os.name == "nt", "NTFS named streams exist only on Windows")
+    def test_an_update_keeps_a_windows_files_other_data_streams(self) -> None:
+        write(self.claude, CLAUDE_RULES)
+        with open(str(self.claude) + ":note", "w", encoding="utf-8") as f:
+            f.write("a note kept in a named stream\n")
+        problems, out = self.install()
+        self.assertEqual(problems, 0, out)
+        self.assertIn(self.import_line(), read(self.claude))
+        with open(str(self.claude) + ":note", encoding="utf-8") as f:
+            self.assertEqual(f.read(), "a note kept in a named stream\n")
 
     def test_a_linked_instructions_file_stays_a_link(self) -> None:
         real = self.tmp / "dotfiles" / "CLAUDE.md"
@@ -206,6 +235,57 @@ class InstructionTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("code block", label)
 
+    @unittest.skipUnless(os.name == "nt", "ReplaceFileW is a Windows call")
+    def test_a_failed_windows_swap_never_loses_the_text(self) -> None:
+        target, new = self.tmp / "target.md", self.tmp / "new.md"
+
+        def fake_kernel32(lose_original: bool):
+            class ReplaceFileW:
+                argtypes = restype = None
+
+                def __call__(self, replaced, replacement, *rest):
+                    if lose_original:
+                        os.remove(replaced)  # As in ERROR_UNABLE_TO_MOVE_REPLACEMENT without a backup name.
+                    return 0
+
+            kernel32 = mock.Mock()
+            kernel32.ReplaceFileW = ReplaceFileW()
+            return kernel32
+
+        write(target, "original\n")
+        write(new, "original\nplus the block\n")
+        with mock.patch.object(installer.ctypes, "WinDLL", return_value=fake_kernel32(lose_original=False)):
+            with self.assertRaises(OSError):
+                installer.replace_file(new, target)
+        self.assertEqual(read(target), "original\n")
+        with mock.patch.object(installer.ctypes, "WinDLL", return_value=fake_kernel32(lose_original=True)):
+            installer.replace_file(new, target)
+        self.assertEqual(read(target), "original\nplus the block\n")
+        self.assertFalse(new.exists())
+
+    def test_code_fences_follow_their_markdown_length_rules(self) -> None:
+        # A four-backtick example holds a three-backtick line as content, so it's still open at the end.
+        open_example = CLAUDE_RULES + "\n````md\n```sh\necho inner\n```\n"
+        write(self.claude, open_example)
+        problems, out = self.install()
+        self.assertEqual(problems, 1, out)
+        self.assertEqual(read(self.claude), open_example)
+        # Closed by four backticks, it's complete, so the block goes after it.
+        write(self.claude, open_example + "````\n")
+        problems, out = self.install()
+        self.assertEqual(problems, 0, out)
+        self.assertTrue(installer.holds_section("claude", self.claude, self.import_line())[0])
+        # A tilde fence isn't closed by backticks, and a closing fence can't carry an info string.
+        self.assertTrue(installer.in_code_block(["~~~\n", "```\n", "x\n"], 3))
+        self.assertTrue(installer.in_code_block(["```\n", "``` sh\n", "x\n"], 3))
+        self.assertFalse(installer.in_code_block(["```\n", "x\n", "  ```\n"], 3))
+
+    def test_a_profile_import_inside_a_code_block_doesnt_count(self) -> None:
+        self.install()
+        profile = self.profiles / "a" / "home" / "CLAUDE.md"
+        write(profile, "```md\n@~/.claude/CLAUDE.md\n```\n")
+        self.assertIn((False, f"orca claude profile: {profile} doesn't load {self.claude} or the section"), self.report())
+
     def test_a_missing_section_file_is_reported(self) -> None:
         (self.home / ".codex").rmdir()
         self.install()
@@ -223,6 +303,19 @@ class InstructionTests(unittest.TestCase):
             result = installer.uninstall_instructions(dry_run=False)
         self.assertEqual(result, 1)
         self.assertEqual(read(self.claude), broken)
+
+    def test_a_first_install_before_claudes_first_launch_needs_one_run(self) -> None:
+        (self.home / ".claude").rmdir()
+        (self.home / ".codex").rmdir()
+        self.on_path["claude"] = "/usr/local/bin/claude"
+        out = io.StringIO()
+        with (contextlib.redirect_stdout(out), mock.patch.object(installer, "orca_detected", return_value=False),
+              mock.patch.object(installer.sys, "argv", ["install_skills.py"])):
+            result = installer.main()
+        self.assertEqual(result, 0, out.getvalue())
+        for skill in installer.skill_dirs():
+            self.assertTrue(installer.resolves_to(self.home / ".claude" / "skills" / skill.name, skill))
+        self.assertIn(self.import_line(), read(self.claude))
 
     def test_registering_a_tool_is_enough_to_install_and_check_it(self) -> None:
         gemini = self.home / ".gemini" / "GEMINI.md"

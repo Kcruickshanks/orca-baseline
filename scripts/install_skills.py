@@ -29,12 +29,14 @@ worktree is removed, so from a worktree it refuses to change links or files.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -66,12 +68,12 @@ SPOKES: dict[str, tuple[Path, Path]] = {
 }
 
 
-def agent_folders() -> dict[str, Path]:
-    """The shared folder plus the folder of each spoke tool installed here."""
+def agent_folders(also: frozenset[str] = frozenset()) -> dict[str, Path]:
+    """The shared folder plus the folder of each spoke tool installed here, or named in `also`."""
     home = Path.home()
     folders = {"shared": home / SHARED}
     for name, (marker, folder) in SPOKES.items():
-        if (home / marker).is_dir():
+        if (home / marker).is_dir() or name in also:
             folders[name] = home / folder
     return folders
 
@@ -178,8 +180,12 @@ def linked_worktree(repo: Path = REPO) -> tuple[bool, Path | None]:
     return True, checkout
 
 
-def install(dry_run: bool, force: bool) -> int:
-    """Link every skill into each agent folder. Refuses to change links from a linked git worktree."""
+def install(dry_run: bool, force: bool, also: frozenset[str] = frozenset()) -> int:
+    """Link every skill into each agent folder. Refuses to change links from a linked git worktree.
+
+    `also` names spoke tools to link for even before their folder exists, such as a tool whose command
+    is on PATH but hasn't run yet.
+    """
     worktree, checkout = linked_worktree()
     if worktree:
         if not dry_run:
@@ -192,7 +198,7 @@ def install(dry_run: bool, force: bool) -> int:
     problems = 0
     skills = skill_dirs()
     names = {skill.name for skill in skills}
-    folders = agent_folders()
+    folders = agent_folders(also)
     for name in SPOKES:
         if name not in folders:
             print(f"skipped   {name}: not installed on this machine")
@@ -282,11 +288,19 @@ def instruction_tools() -> dict[str, tuple[Path, str, Path, str]]:
     before the tool's first launch. To add a tool, add it here.
     """
     home = Path.home()
-    return {
+    tools = {
         "claude": (home / ".claude", "claude", home / ".claude" / "CLAUDE.md", "import"),
-        # Always AGENTS.md: Orca copies that file into a managed Codex account's home.
         "codex": (codex_home(), "codex", codex_home() / "AGENTS.md", "copy"),
     }
+    # Codex reads AGENTS.override.md instead of AGENTS.md when it has content, so it gets the section too.
+    override = codex_override(codex_home())
+    if override:
+        tools["codex override"] = (codex_home(), "codex", override, "copy")
+    # Orca copies the real ~/.codex/AGENTS.md into each managed Codex account's home, whatever CODEX_HOME says.
+    real = home / ".codex"
+    if os.path.normcase(os.path.abspath(real)) != os.path.normcase(os.path.abspath(codex_home())) and real.is_dir():
+        tools["codex for orca"] = (real, "codex", real / "AGENTS.md", "copy")
+    return tools
 
 
 def instruction_files() -> dict[str, tuple[Path, str]]:
@@ -308,33 +322,74 @@ def read_kept(path: Path) -> str:
 
 
 def write_kept(path: Path, text: str) -> None:
-    """Replace a file's text without risking it: write a temporary file beside it, then swap it in.
+    """Replace a file's text without risking it: write a new temporary file beside it, then swap it in.
 
-    A failed or interrupted write leaves the original whole. A linked file stays linked, because the
-    swap happens at the link's target.
+    A failed or interrupted write leaves the original whole, and only the temporary file this call
+    created is ever removed. A linked file stays linked, because the swap happens at the link's target.
     """
     target = path.resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(f"{target.name}.orca-baseline-{os.getpid()}.tmp")
+    handle, name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".orca-baseline.tmp", dir=target.parent)
+    temporary = Path(name)
     try:
-        with temporary.open("w", encoding="utf-8", newline="") as f:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
         if target.exists():
             shutil.copymode(target, temporary)
-        os.replace(temporary, target)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(temporary, 0o666 & ~umask)  # mkstemp makes it private; give a new file the usual mode.
+        replace_file(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
 
 
+def replace_file(new: Path, target: Path) -> None:
+    """Put `new` in place of `target`.
+
+    On Windows, an existing file is swapped with ReplaceFileW, which keeps the original's permissions
+    and other data streams, where a rename would drop them. If it fails, the original usually keeps its
+    name and its text. In the documented failures where the original's name is gone and the new file
+    still has its temporary name, the new file, which holds all of the original's text, takes the name.
+    """
+    if not (WINDOWS and target.exists()):
+        os.replace(new, target)
+        return
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.ReplaceFileW.argtypes = [ctypes.c_wchar_p] * 3 + [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.ReplaceFileW.restype = ctypes.c_int
+    if kernel32.ReplaceFileW(str(target), str(new), None, 0, None, None):
+        return
+    error = ctypes.get_last_error()
+    if not target.exists() and new.exists():  # Such as ERROR_UNABLE_TO_MOVE_REPLACEMENT (1176).
+        os.replace(new, target)
+        return
+    raise ctypes.WinError(error)
+
+
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
 def in_code_block(lines: list[str], index: int) -> bool:
-    """True when line `index` falls inside a fenced code block, where Claude Code doesn't read imports."""
-    fence = None
+    """True when line `index` falls inside a fenced code block, where Claude Code doesn't read imports.
+
+    Follows CommonMark: a fence is three or more backticks or tildes, indented at most three spaces.
+    Only a run of the same character, at least as long and with nothing after it, closes it.
+    """
+    fence: tuple[str, int] | None = None
     for line in lines[:index]:
-        mark = line.lstrip(" ")[:3]
-        if len(line) - len(line.lstrip(" ")) < 4 and mark in ("```", "~~~"):
-            fence = mark if fence is None else (None if mark == fence else fence)
+        match = FENCE.match(line.rstrip("\r\n"))
+        if not match:
+            continue
+        run, rest = match.groups()
+        if fence is None:
+            if not (run[0] == "`" and "`" in rest):  # A backtick fence's info string can't hold a backtick.
+                fence = (run[0], len(run))
+        elif run[0] == fence[0] and len(run) >= fence[1] and not rest.strip():
+            fence = None
     return fence is not None
 
 
@@ -469,10 +524,11 @@ def holds_section(agent: str, path: Path, body: str) -> tuple[bool, str]:
 
 
 def imports(text: str, target: Path) -> bool:
-    """True when a line of `text` is a Claude Code import of `target`."""
-    for line in text.splitlines():
+    """True when a line of `text`, outside any code block, is a Claude Code import of `target`."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
         line = line.strip()
-        if line.startswith("@"):
+        if line.startswith("@") and not in_code_block(lines, index):
             path = os.path.expanduser(line[1:].replace("\\ ", " "))
             if os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(target)):
                 return True
@@ -663,7 +719,8 @@ def main() -> int:
     if args.uninstall:
         return uninstall(args.dry_run)
     try:
-        problems = install(args.dry_run, args.force)
+        # A tool on PATH that hasn't run yet gets its skill links and its instructions in the same run.
+        problems = install(args.dry_run, args.force, frozenset(installed_tools()))
         problems += install_instructions(args.dry_run)
     except WorktreeError as error:
         print(f"error: {error}", file=sys.stderr)
