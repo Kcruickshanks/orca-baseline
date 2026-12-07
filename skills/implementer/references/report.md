@@ -2,10 +2,10 @@
 
 **File the follow-ups.** File each of these as its own GitHub issue, in the repo where the fix belongs, and file a finding only once, even if it appears in both lists:
 
-- your follow-up candidates, from every pass;
+- your follow-up candidates, from every pass: the blocking findings you triaged as outside the issue's scope (`respond-to-review.md`);
 - the reviewer's "New issues for the owner", from every pass.
 
-Don't file notes: your "note it" outcomes, the reviewer's "Outside the supported setup" items, and narrower variants. They stay one line each in your report, and the owner says "file it" if one matters.
+Don't file notes: the blocking findings you triaged as "note it" (`respond-to-review.md`), the reviewer's "Outside the supported setup" items, and narrower variants. They stay one line each in your report, and the owner says "file it" if one matters.
 
 Write each issue under the coordinator's headings: Goal, Scope, Out of scope, Acceptance criteria (as checkboxes), Verification and Context. State the problem, the evidence, and what's still unknown. Deeper testing is that issue's work, not this change's. Context links this pull request and the review that found it, says the implementer filed it, and records the `Tier:` and `Blast radius:` lines under the coordinator skill's Risk tiers rules. The tier and the `agent-ready` label are decided separately.
 
