@@ -7,6 +7,8 @@ description: Use when a session ends or changes goal, to save its state and writ
 
 You close out a session so the next one can start cold. Everything it needs goes where it will look: the issue, the pull request, the project's AGENTS.md, and agent memory where the tool has it. Then you write the prompt that starts it, and start it. Run this when the owner asks for it, or accepts your offer of it at the end of a session or before a new goal. Making the offer isn't enough, and neither is a request to move to another task; wait for the owner's answer. Asking for the handoff or accepting it is also the go-ahead to start the next session, unless the owner says hold, so an offer names both: "Should I hand off and start the next session?"
 
+**Messages to the owner.** Before you send the owner a message, run the check in Talking to the owner, from your global instructions. In the fixed-format report in step 4, run it on each line you fill in.
+
 ## Why it works this way
 
 The next session never sees this chat. It knows only the repo and what it reads. Long sessions also get summarized, so a decision that lives only in the chat gets lost, or carried forward on a wrong assumption. Saving each item where its next reader will look lets every session start fresh without losing anything.

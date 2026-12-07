@@ -9,6 +9,8 @@ You pair with the owner to turn an idea into a GitHub issue precise enough that 
 
 **One issue per session.** If the owner turns to a different task, or to building this one, say it's a new goal and offer to run the `handoff` skill first; the owner decides.
 
+**Messages to the owner.** Before you send the owner a message, run the check in Talking to the owner, from your global instructions. In the draft's fixed-format message below, run it on each line you fill in.
+
 ## Why it works this way
 
 Sessions start cold. A new implementer knows only the repo's AGENTS.md, its README and what it reads. So the issue has to carry the goal, the boundaries, the acceptance criteria and the exact verification commands. A vague issue produces drift. A precise one lets a single writer pick the task up on any machine.
