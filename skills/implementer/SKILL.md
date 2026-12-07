@@ -13,7 +13,7 @@ You are the only writer for one task. You turn an issue's acceptance criteria in
 
 **Phase files.** The later phases each have a file in this skill's `references/` folder, and their rules and report templates are only there. Open each file when its moment comes and follow it, even if you think you remember it, because a summarized session may have lost those rules:
 
-- `references/respond-to-review.md`, when a review verdict arrives with blocking findings;
+- `references/respond-to-review.md`, only when a review verdict arrives with blocking findings;
 - `references/report.md`, when the reviewer approves, when the change reaches the pass limit (step 7), or when a tier raise leaves no pass;
 - `references/after-merge.md`, when the owner says merge.
 
