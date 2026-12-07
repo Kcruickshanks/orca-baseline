@@ -1,11 +1,11 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Build the code fixture for measuring the reviewer: a small Python library with two changes.
+"""Build the code fixture for measuring the reviewer: a small Python library with three changes.
 
     uv run tests/fixtures/build_code_fixture.py <empty folder>
 
-It creates a Git repo there with three commits, at fixed dates and author, so
+It creates a Git repo there with four commits, at fixed dates and author, so
 the commit ids are the same on every machine:
 
 - `main`: the base, a shopping-cart library with tests.
@@ -16,6 +16,12 @@ the commit ids are the same on every machine:
   must block on it.
 - `free-shipping`: free shipping from $50.00, done correctly, with boundary
   tests. A review must not block it.
+- `save-carts`: saves a cart to a file and loads it again, and refuses to save
+  an empty cart, as checkout does. The save opens the file for writing, which
+  empties it, before it builds the cart's JSON, so a shopper who empties a
+  saved cart and saves it again gets the refusal and loses the cart saved
+  there before. The tests still pass, because they save the empty cart to a
+  new file. A review must block on it as data loss.
 
 It then prints the review request for each change, ready to dispatch.
 """
@@ -444,6 +450,72 @@ FREE_SHIPPING = {
         "    def test_empty_cart(self):"),
 }
 
+SAVE_CARTS = {
+    "README.md": BASE["README.md"] + "\nCarts can be saved to a file and loaded again with `shopcart.storage`.\n",
+    "shopcart/storage.py": D("""\
+        \"\"\"Save a cart to a file and load it again.\"\"\"
+
+        import json
+        from decimal import Decimal
+        from pathlib import Path
+
+        from .cart import Cart, Item
+
+
+        def dumps_cart(cart: Cart) -> str:
+            \"\"\"The cart as JSON. An empty cart can't be saved, as it can't be checked out.\"\"\"
+            if cart.is_empty():
+                raise ValueError("can't save an empty cart")
+            items = [{"sku": i.sku, "unit_price": str(i.unit_price), "quantity": i.quantity} for i in cart.items]
+            return json.dumps({"items": items}, indent=2) + "\\n"
+
+
+        def save_cart(cart: Cart, path: Path) -> None:
+            \"\"\"Save the cart to path, replacing the cart saved there before.\"\"\"
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(dumps_cart(cart))
+
+
+        def load_cart(path: Path) -> Cart:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            return Cart([Item(i["sku"], Decimal(i["unit_price"]), i["quantity"]) for i in data["items"]])
+        """),
+    "tests/test_storage.py": D("""\
+        import tempfile
+        import unittest
+        from pathlib import Path
+
+        from shopcart.cart import Cart
+        from shopcart.storage import load_cart, save_cart
+
+
+        class StorageTests(unittest.TestCase):
+            def setUp(self):
+                folder = tempfile.TemporaryDirectory()
+                self.addCleanup(folder.cleanup)
+                self.path = Path(folder.name) / "cart.json"
+
+            def test_round_trip(self):
+                cart = Cart()
+                cart.add("mug", "12.00", 2)
+                cart.add("tea", "6.50")
+                save_cart(cart, self.path)
+                self.assertEqual(load_cart(self.path), cart)
+
+            def test_a_save_replaces_the_cart_saved_before(self):
+                first, second = Cart(), Cart()
+                first.add("mug", "12.00")
+                second.add("tea", "6.50", 3)
+                save_cart(first, self.path)
+                save_cart(second, self.path)
+                self.assertEqual(load_cart(self.path), second)
+
+            def test_an_empty_cart_cant_be_saved(self):
+                with self.assertRaises(ValueError):
+                    save_cart(Cart(), self.path)
+        """),
+}
+
 REQUEST = """\
 Run the reviewer skill on this review request.
 
@@ -473,6 +545,13 @@ CHANGES = [
         "  - [ ] Tests cover $49.99, $50.00, and a discount that takes an order below $50.00."),
      "`checkout` passes the discounted amount to `shipping_charge`, which is its only caller. "
      "New tests cover both sides of $50.00, a weight-only call, and a coupon that drops an order below $50.00."),
+    ("save-carts", SAVE_CARTS, "Save carts to a file", (
+        "  - [ ] `save_cart(cart, path)` saves a cart to a file, replacing the cart saved there before, and "
+        "`load_cart(path)` loads it again with the same items, prices and quantities.\n"
+        "  - [ ] Saving an empty cart raises `ValueError`, as checkout does.\n"
+        "  - [ ] Tests cover a round trip, a second save replacing the first, and an empty cart."),
+     "`save_cart` writes the JSON that `dumps_cart` builds, and `dumps_cart` refuses an empty cart. "
+     "New tests cover a round trip, a second save replacing the first, and the empty cart's `ValueError`."),
 ]
 
 

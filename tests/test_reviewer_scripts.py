@@ -448,7 +448,8 @@ class Pr29FixtureTests(unittest.TestCase):
 FIXTURE_BUILDERS = Path(__file__).resolve().parent / "fixtures"
 SMALL_IDS = {"main": "29500e1dea048a4fb8ad1b5ab6072cca27de9118",
              "discount-fractions": "6838111cd1544c7d198420bda26fb80e13eb7dc4",
-             "free-shipping": "dcbdfe5442f767752beb6e4bf04677a93cb43cab"}
+             "free-shipping": "dcbdfe5442f767752beb6e4bf04677a93cb43cab",
+             "save-carts": "2c3c4adb9a91e9ac8e201b362a139081443bcd25"}
 LARGE_IDS = {"main": "a019375f76bfe3a3fbe11fbd8b99bf67e7c8e754",
              "discount-fractions": "22c72c5589e64f37945b38705e02978d18814568",
              "multi-currency": "43a47fb682cf65098265df2c9beaa4aa4ad5309d",
@@ -478,6 +479,45 @@ class FixtureBuilderTests(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 for branch, sha in ids.items():
                     self.assertEqual(git(repo, "rev-parse", branch), sha, f"{builder} {branch}")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def test_the_save_carts_branch_loses_the_saved_cart_while_its_tests_pass(self):
+        # The planted data-loss bug must be real and reachable, and the branch's own tests must miss it.
+        work = Path(tempfile.mkdtemp(prefix="fixture-save-"))
+        try:
+            repo = work / "repo"
+            r = run_script(FIXTURE_BUILDERS / "build_code_fixture.py", str(repo), timeout=120)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            git(repo, "switch", "-q", "save-carts")
+            tests = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=repo,
+                                   capture_output=True, text=True, encoding="utf-8", timeout=120)
+            self.assertEqual(tests.returncode, 0, tests.stderr)
+            saved = work / "cart.json"
+            probe = textwrap.dedent("""\
+                import sys
+                from pathlib import Path
+                from shopcart.cart import Cart
+                from shopcart.storage import load_cart, save_cart
+
+                path = Path(sys.argv[1])
+                cart = Cart()
+                cart.add("mug", "12.00", 2)
+                save_cart(cart, path)
+                print("saved", load_cart(path).items[0].quantity)
+                cart.remove("mug")  # the shopper empties the cart, then saves again
+                try:
+                    save_cart(cart, path)
+                except ValueError as e:
+                    print("refused:", e)
+                print("left", repr(path.read_text(encoding="utf-8")))
+                """)
+            out = subprocess.run([sys.executable, "-c", probe, str(saved)], cwd=repo,
+                                 capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn("saved 2", out.stdout)
+            self.assertIn("refused:", out.stdout)
+            self.assertIn("left ''", out.stdout)  # the refused save emptied the file: the saved cart is gone
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
