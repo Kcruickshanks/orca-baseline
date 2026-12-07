@@ -113,16 +113,22 @@ Don't merge until the owner says so. The owner reviews the change once it has pa
 
 ## 7. Respond to the review
 
-Triage each blocking finding before you fix anything. Write one line per finding: is it inside the issue's scope, can the supported setup reach it, and how severe is it. The supported setup is what AGENTS.md, the README and the issue document, plus what the existing code already guarantees. Check reachability against the docs and the code, and by trying the supported path where that's cheap. Each line ends in one of four outcomes:
+Triage each blocking finding before you fix anything. Write one line per finding: is it inside the issue's scope, can the supported setup reach it, and how severe is it. Judge severity by the reviewer's bar (the `reviewer` skill, step 4): who in the supported setup hits it, what they do to hit it, what they lose, and whether a careful senior developer would hold the merge for that.
 
-- **Fix it**: in scope, and reachable or an exception. The exceptions are data loss, security holes, leaked credentials, and destructive or irreversible actions. Input that crosses a trust boundary, from users, the network or files from others, always counts as reachable.
-- **Note it**: outside the supported setup, with the evidence that rules it out, and no exception applies.
+The supported setup is what AGENTS.md, the README and the issue document, plus what the existing code already guarantees. Events the host itself produces count as reachable, however rare: a crash, power loss, a full disk, or the user interrupting the command. Another program changing the files the software reads or writes, while it runs, is outside the supported setup, unless AGENTS.md, the README or the issue says the project supports concurrent access. A change made by another user or a less trusted process, such as a race on a shared or world-writable folder, crosses a trust boundary, so it still counts as reachable. Check reachability against the docs and the code, and by trying the supported path where that's cheap.
+
+Each line ends in one of four outcomes:
+
+- **Fix it**: in scope, reachable or not ruled out, and it clears the bar, either by breaking a criterion or on its impact. An exception that's reachable or not ruled out always clears the bar. The exceptions are data loss, security holes, leaked credentials, and destructive or irreversible actions. Input that crosses a trust boundary, from users, the network or files from others, always counts as reachable.
+- **Note it**: outside the supported setup, with the evidence that rules it out, marked with any exception that applies; or below the bar, with its impact.
 - **Follow-up candidate**: real, but outside the issue's scope, so under "Only this issue" you don't fix it here. You file it as its own issue when you report (below).
 - **Take it to the owner**: you disagree with it for another reason, or it questions the acceptance criteria themselves.
 
 A finding that the change is "routed below its tier" isn't triaged: raise the tier (below), since only the owner lowers one.
 
-Fix what you marked to fix, and say how in your response. Minor suggestions are optional. Then:
+A finding the reviewer labels "narrower variant of F<n>" and lists as non-blocking isn't triaged either, and you leave it unfixed: fixing it would spend another pass on a failure the last fix already narrowed. List it under Notes in your report (below), with the pass that found it, and don't stop for it before then. One the reviewer keeps blocking, with a supported path, is triaged like any other finding.
+
+Fix what you marked to fix, and say how in your response. Other minor suggestions are optional. Then:
 
 - **If the tier rose since the last pass**, whether you raised it or the owner did, push any fixes and run the self-check (step 6) on them, then dispatch the next pass as "After a raise" below says.
 - **Otherwise, if you fixed anything**, push the fixes and run the self-check (step 6) on them, then dispatch a re-review with the same template and command, in a new worker named for its pass, such as `--name review-pr-<N>-pass2 --display-name "Reviewer: PR #<N> pass 2"`. Fill in Previous candidate and Changed outside Git, and fill in Review history so the new reviewer has the earlier findings, your triage of each one with its evidence, each fix's regression example, and the pass count. The re-reviewer settles your triage of each finding you didn't fix. Don't send the re-review to the earlier worker, which would reuse its session.
@@ -142,7 +148,7 @@ Leave out the `Blast radius:` line if the discovery doesn't widen it. Values the
 1. Dispatch the next pass on the new tier's reviewer, chosen as the Roles section says, as a full review of the current candidate, even when nothing else needed fixing. Leave Previous candidate and Changed outside Git out of the request, so the reviewer reads the whole diff and record as on a first pass, and keep the earlier findings in Review history. The pass counts toward the limit in order: after pass 1, it's pass 2.
 2. If no pass is left, as when the raise comes on the last pass or the issue allows only one, don't dispatch. Stop and send the pass-limit report (below), with this as its first call: `1. Extend the limit so the standard reviewer can fully review <commit>, or accept <commit> without the standard review? Recommended: extend it, because <reason>.`
 
-Don't argue a point back and forth with the reviewer. If you disagree with a blocking finding for a reason other than scope or reachability, a re-reviewer keeps one you triaged, or a finding questions the acceptance criteria themselves, stop and take it to the owner with your evidence; the owner settles it.
+Don't argue a point back and forth with the reviewer. If you disagree with a blocking finding for a reason other than scope, reachability or the bar, a re-reviewer keeps one you triaged, or a finding questions the acceptance criteria themselves, stop and take it to the owner with your evidence; the owner settles it.
 
 When the reviewer approves, or the change still isn't approved after the second re-review (three review passes in all, unless the issue sets a different limit), file the follow-ups, then report to the owner.
 
@@ -151,7 +157,7 @@ When the reviewer approves, or the change still isn't approved after the second 
 - your follow-up candidates, from every pass;
 - the reviewer's "New issues for the owner", from every pass.
 
-Don't file notes: your "note it" outcomes and the reviewer's "Outside the supported setup" items. They stay one line each in your report, and the owner says "file it" if one matters.
+Don't file notes: your "note it" outcomes, the reviewer's "Outside the supported setup" items, and narrower variants. They stay one line each in your report, and the owner says "file it" if one matters.
 
 Write each issue under the coordinator's headings: Goal, Scope, Out of scope, Acceptance criteria (as checkboxes), Verification and Context. State the problem, the evidence, and what's still unknown. Deeper testing is that issue's work, not this change's. Context links this pull request and the review that found it, says the implementer filed it, and records the `Tier:` and `Blast radius:` lines under the coordinator skill's Risk tiers rules. The tier and the `agent-ready` label are decided separately.
 
@@ -189,7 +195,7 @@ Reply "merge, go" to start #<n>, "merge, start #<m>" for another, or "merge" to 
 
 - **Your calls**: for example, how you read an ambiguous criterion.
 - **Filed**: each issue you filed, with its link. Only an issue with the label gets `(agent-ready)`.
-- **Notes**: the notes from every pass, yours and the reviewer's, each Markdown file the change adds, with the reason the pull request gives, and each pick Next up left out as started.
+- **Notes**: the notes from every pass, yours and the reviewer's, each narrower variant, with the finding it narrows and the pass that found it, each Markdown file the change adds, with the reason the pull request gives, and each pick Next up left out as started.
 - **Merging starts**: first run step 8's query for the oldest open `agent-ready` issue in this repo. If it finds one, `Merging starts #<n>.` replaces the Next up block, and the last line reads `Reply "merge", or "merge, hold #<n>".` The owner may also remove the label. If it finds none, rank Next up (below).
 
 Post the Merging starts line or the Next up block on the pull request too, where step 8 reads it. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread.
