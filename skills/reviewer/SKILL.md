@@ -126,7 +126,7 @@ On a re-review, fill in Checked as the Re-reviews section says instead of one li
 
 Keep it short. Give each finding once, with its evidence and links, and don't restate the request or narrate what you did.
 
-APPROVE means every criterion is met and the required verification passed. A finding is blocking only if step 4 keeps it blocking: the supported setup reaches it, or might, and it breaks a criterion, or its impact is one a careful senior developer would hold the merge for. Findings listed under "Outside the supported setup" or "Non-blocking suggestions" don't prevent an APPROVE.
+APPROVE means every criterion is met and the required verification passed. A finding is blocking only if it's step 2's "routed below its tier" finding, or step 4 keeps it blocking: the supported setup reaches it, or might, and it breaks a criterion, or its impact is one a careful senior developer would hold the merge for. Findings listed under "Outside the supported setup" or "Non-blocking suggestions" don't prevent an APPROVE.
 
 Write the report once, to a file. Then deliver it to each place the request names, in one call:
 
@@ -163,6 +163,6 @@ A re-review checks what changed since the last reviewed candidate and carries th
 The review history may record the implementer's triage of an earlier finding it didn't fix: outside the supported setup, below the bar, or outside the issue's scope, with its evidence. Settle each one:
 
 - **Accept the triage.** The finding becomes a note for the owner, under "Outside the supported setup", marked with any exception, under "Non-blocking suggestions" if it's below the bar, or under "New issues for the owner" if it's outside the issue's scope.
-- **Keep it blocking.** Name the supported path that reaches the failure; for one triaged as below the bar, the impact that clears it, such as a reachable exception; and for one triaged as outside the scope, the criterion it breaks. An exception needs that path too. *Unsure* isn't enough here, because the implementer has given evidence. The owner decides any finding you keep blocking.
+- **Keep it blocking.** Name the supported path that reaches the failure; for one triaged as below the bar, the criterion it breaks or the impact that clears the bar, such as a reachable exception; and for one triaged as outside the scope, the criterion it breaks. An exception needs that path too. *Unsure* isn't enough here, because the implementer has given evidence. The owner decides any finding you keep blocking.
 
 After the second re-review (three passes in all) without approval, stop. Report the open findings and hand the decision to the owner, unless the issue sets a different limit.
