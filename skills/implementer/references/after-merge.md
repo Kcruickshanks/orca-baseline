@@ -1,0 +1,42 @@
+# Implementer: after the owner says merge
+
+Merge only when the owner tells you to. Then, in order:
+
+1. Read the latest verdict and the current head with `gh pr view <N> --json reviews,comments,headRefOid`. The reviewed commit is the one the verdict's `Reviewed:` line names for this pull request, and it must be the Candidate in the review request that verdict answers. A review the reviewer's delivery script posted is pinned to that commit, so its `commit.oid` matches too. An older review wasn't pinned: GitHub recorded the head at the moment it was posted, which may be a later push, so don't go by its `commit.oid`. The reviewed commit is cleared to merge if the owner has already accepted that exact commit at the pass limit (`report.md`), so the owner isn't asked the same question twice. If the verdict comes from a reviewer below the issue's current tier, though, that acceptance counts only if the tier hasn't risen since it was given. The reviewed commit is also cleared if the verdict is APPROVE from a reviewer not below the issue's current tier. If it isn't cleared and the verdict comes from a reviewer below the issue's current tier, because the tier rose after it, don't merge: follow step 7's "After a raise" in `SKILL.md`, which dispatches the full review, or at the pass limit asks the owner. Otherwise, if it isn't cleared, or the reviewed commit is missing, unclear, not the request's Candidate or not `headRefOid`, say so and wait for the owner to confirm the exact head commit. The reviewed commit, or the one the owner confirms, is the one you merge.
+2. Merge with `gh pr merge <N> --squash --match-head-commit <that commit>`, so a push after the check stops the merge. If the owner has already merged it, go on to the next step. Confirm that `gh pr view <N> --json state,mergeCommit` shows `MERGED`.
+3. Update the permanent checkout, the first entry in `git worktree list`. If it's on `main` and `git -C <path> status --porcelain` prints nothing, run `git -C <path> pull --ff-only`. Otherwise leave it and tell the owner, unless the project's AGENTS.md says what to do. Then do anything else AGENTS.md lists for after a merge.
+4. Start the issue the owner's merge reply picks, at most one per merge. The pull request carries either a Merging starts line or a Next up block (`report.md`).
+
+   **Merging starts.** Find the oldest open `agent-ready` issue in this repo:
+
+   ```sh
+   gh issue list --label agent-ready --state open --search "sort:created-asc" --limit 1 --json number,title
+   ```
+
+   Start it only if it's the issue this pull request's "Merging starts" line named and the owner didn't hold it. Otherwise, or if the query returns nothing, start nothing, because the owner hasn't seen any other issue named for this merge. That covers a queue that changed since the report, an issue the owner held, and a step resumed after this merge already claimed its issue.
+
+   Claim the issue by removing its label: Orca workspaces are per machine, so the label is the claim every machine can see, and removing it can only succeed once. Go on only if that succeeds. It fails if the label is already gone, because the owner removed it or another merge claimed the issue first; then start nothing and report it. (`gh issue edit --remove-label` reports success even when the label is already gone, so it can't serve as the claim.)
+
+   ```sh
+   gh api -X DELETE "repos/{owner}/{repo}/issues/<N>/labels/agent-ready"
+   ```
+
+   Then start its implementer in a fresh workspace, with the commands, naming and record of new work in `handoff` step 5, so a later Next up skips it. Its prompt is `Run the implementer skill for <issue link>`, and its agent id, model and effort are the implementer's for that issue, chosen as the Roles section says. If the start fails, or Orca can't confirm it, leave the label off and say so in your report, with the error, so the issue can't start twice. A failed rename doesn't undo the start; just report it. One issue starts per merge, so follow-ups start one at a time rather than all at once.
+
+   **Next up.** "Merge, go" starts the top pick, "merge, start <pick>" starts that pick if the block lists it, and a plain "merge" starts nothing more. The pick starts an implementer if its criteria are approved, or a coordinator if it needs shaping. Read its issue, or its tracking issue for an unfiled item, with the comments.
+
+   - **A `Starting` comment marks the pick as started** (`handoff` step 5), whether the issue is open or closed: start nothing. If the comment names your workspace, this step was resumed after it began the start: report the result under the comment, or, if there's none, report the start as unconfirmed. Otherwise another session owns the pick; report that.
+   - **The issue is closed, and no `Starting` comment marks the pick as started**: start nothing, and report that it closed, such as `Started: nothing, because #<n> is closed.` Don't say another session owns it, because nothing shows one does.
+   - **Otherwise**: write the starter prompt as `handoff` step 3 describes, then record the start and launch the session with `handoff` step 5's record, commands and naming, such as `Implementer: #31 export-csv`, or `Coordinator: #18 item 3` for an unfiled item. Report any error the record step reports.
+5. Mark the workspace done: `orca worktree set --worktree <id> --workspace-status completed`, with the id from step 2 of `SKILL.md`.
+6. Report to the owner in this shape, with the workspace and branch the start's result names:
+
+   ```text
+   Merged PR #<N> as <sha>.
+   Started: #<n> in <workspace> on <branch>   (or "nothing", and why)
+   Other hosts: <exact check still needed, or "none">
+   Nothing from you.
+   ```
+
+   If something needs the owner, such as a permanent checkout that step 3 left alone or a start that failed, end with that ask instead of "Nothing from you."
+7. Leave the workspace in place. Orca's "Delete merged workspaces" cleanup rule removes it, with its merged branch, once it goes quiet. Removing it yourself would end this session partway through.
