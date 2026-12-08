@@ -59,8 +59,9 @@ def frontmatter(text: str) -> list[str] | None:
 def description_source(text: str) -> str:
     """The description's value as written, found by YAML's parser however the key is spelled.
 
-    A value that ends partway along a line runs on to the line's end, where YAML reads " #" as the start
-    of a comment and drops the rest. A comment on a line of its own isn't part of the value.
+    YAML drops a " #" comment that follows a value on its line, which can cut a description short, so
+    such a comment counts as part of the value. Another field after it on the line, as in a one-line
+    flow mapping, doesn't. Nor does a comment on a line of its own.
     """
     node = yaml.compose(text)
     if not isinstance(node, yaml.MappingNode):
@@ -70,7 +71,9 @@ def description_source(text: str) -> str:
             start, end = value.start_mark.index, value.end_mark.index
             if value.end_mark.column > 0:
                 line_end = text.find("\n", end)
-                end = len(text) if line_end == -1 else line_end
+                rest = text[end:len(text) if line_end == -1 else line_end]
+                if re.match(r"[ \t]+#", rest):
+                    end += len(rest)
             return text[start:end]
     return ""
 
@@ -184,6 +187,14 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(len(problems), 3, problems)
         for folder in ("spaced", "quoted-key", "trailing"):
             self.assertTrue(any(p.startswith(f"skills/{folder}/") and "' #'" in p for p in problems), problems)
+
+    @needs_yaml
+    def test_a_space_hash_in_a_later_field_on_the_descriptions_line_is_allowed(self) -> None:
+        # YAML reads this description whole, as "Use to coordinate."; the " #" belongs to metadata.
+        self.add("flow", '---\n{name: flow, description: "Use to coordinate.", metadata: {source: "Issue #11"}}\n---\n')
+        self.add("flow-hash", '---\n{name: flow-hash, description: "See issue #12", metadata: {source: x}}\n---\n')
+        self.assertEqual(skill_problems(self.root),
+                         ["skills/flow-hash/SKILL.md: the description contains ' #', which YAML reads as a comment"])
 
     @needs_yaml
     def test_a_yaml_comment_on_its_own_line_after_the_description_is_allowed(self) -> None:
