@@ -26,6 +26,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 try:
     import yaml
@@ -55,15 +56,23 @@ def frontmatter(text: str) -> list[str] | None:
     return None
 
 
-def description_text(lines: list[str]) -> str:
-    """The raw text of the description key, with any continuation lines, as written before YAML reads it."""
-    raw: list[str] = []
-    for line in lines:
-        if raw and line[:1] not in (" ", "\t", ""):
-            break  # the next top-level key
-        if raw or line.startswith("description:"):
-            raw.append(line)
-    return "\n".join(raw).removeprefix("description:")
+def description_source(text: str) -> str:
+    """The description's value as written, found by YAML's parser however the key is spelled.
+
+    A value that ends partway along a line runs on to the line's end, where YAML reads " #" as the start
+    of a comment and drops the rest. A comment on a line of its own isn't part of the value.
+    """
+    node = yaml.compose(text)
+    if not isinstance(node, yaml.MappingNode):
+        return ""
+    for key, value in node.value:
+        if isinstance(key, yaml.ScalarNode) and key.value == "description":
+            start, end = value.start_mark.index, value.end_mark.index
+            if value.end_mark.column > 0:
+                line_end = text.find("\n", end)
+                end = len(text) if line_end == -1 else line_end
+            return text[start:end]
+    return ""
 
 
 def skill_problems(root: Path) -> list[str]:
@@ -75,14 +84,14 @@ def skill_problems(root: Path) -> list[str]:
         if lines is None:
             problems.append(f"{rel}: no frontmatter between --- lines")
             continue
-        # YAML reads " #" as the start of a comment and drops the rest, so check the text as written.
-        if re.search(r"[ \t]#", description_text(lines)):
-            problems.append(f"{rel}: the description contains ' #', which YAML reads as a comment")
         try:
             data = yaml.safe_load("\n".join(lines))
         except yaml.YAMLError as error:
             problems.append(f"{rel}: the frontmatter isn't valid YAML: {error}")
             continue
+        # YAML reads " #" as the start of a comment and drops the rest, so check the value as written.
+        if re.search(r"[ \t]#", description_source("\n".join(lines))):
+            problems.append(f"{rel}: the description contains ' #', which YAML reads as a comment")
         if not isinstance(data, dict):
             problems.append(f"{rel}: the frontmatter isn't a mapping")
             continue
@@ -94,10 +103,10 @@ def skill_problems(root: Path) -> list[str]:
 
 
 def name_problems(root: Path) -> list[str]:
-    """Each line of a file under skills/ that names an agent tool or model, case-insensitive, as rg -i finds it."""
+    """Each line of a file under skills/, hidden ones included, that names an agent tool or model, case-insensitive."""
     problems: list[str] = []
     for folder, dirs, files in os.walk(root / "skills"):
-        dirs[:] = sorted(d for d in dirs if d != "__pycache__" and not d.startswith("."))
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")  # Python's bytecode cache, never committed
         for name in sorted(files):
             path = Path(folder) / name
             data = path.read_bytes()
@@ -166,6 +175,23 @@ class CheckerTests(unittest.TestCase):
             self.assertTrue(any(p.startswith(f"skills/{folder}/") and "' #'" in p for p in problems), problems)
 
     @needs_yaml
+    def test_a_space_hash_is_reported_however_yaml_spells_the_key(self) -> None:
+        # Both are valid YAML for the description key, and YAML reads both values as "See issue".
+        self.add("spaced", "---\nname: spaced\ndescription : See issue #12\n---\n")
+        self.add("quoted-key", "---\nname: quoted-key\n\"description\": See issue #12\n---\n")
+        self.add("trailing", "---\nname: trailing\ndescription: Use it. # a note YAML drops\n---\n")
+        problems = skill_problems(self.root)
+        self.assertEqual(len(problems), 3, problems)
+        for folder in ("spaced", "quoted-key", "trailing"):
+            self.assertTrue(any(p.startswith(f"skills/{folder}/") and "' #'" in p for p in problems), problems)
+
+    @needs_yaml
+    def test_a_yaml_comment_on_its_own_line_after_the_description_is_allowed(self) -> None:
+        self.add("commented", "---\nname: commented\ndescription: Use to do a thing.\n  # an indented comment line\n"
+                              "# and one at the margin\n---\n")
+        self.assertEqual(skill_problems(self.root), [])
+
+    @needs_yaml
     def test_a_hash_without_a_space_before_it_is_allowed(self) -> None:
         self.add("tagged", GOOD_SKILL.format(name="tagged").replace("Triggers when asked.", "Mentions C# code."))
         self.assertEqual(skill_problems(self.root), [])
@@ -193,6 +219,14 @@ class CheckerTests(unittest.TestCase):
             "skills/reviewer/scripts/check.py:1: names 'codex'",
         ])
 
+    def test_a_hidden_folder_or_file_in_a_skill_is_searched_too(self) -> None:
+        self.add("example", "Run it on Sonnet.\n", name=".config/instructions.md")
+        self.add("example", "Ask Gemini.\n", name=".notes.md")
+        self.assertEqual(sorted(name_problems(self.root)), [
+            "skills/example/.config/instructions.md:1: names 'Sonnet'",
+            "skills/example/.notes.md:1: names 'Gemini'",
+        ])
+
     def test_each_tool_and_model_name_is_caught_in_any_case(self) -> None:
         for word in ("Claude", "CODEX", "gemini", "Opus", "sonnet", "GPT-6"):
             with self.subTest(word=word):
@@ -216,7 +250,10 @@ def is_link(path: Path) -> bool:
 
 
 def snapshot(paths: list[Path]) -> dict[str, object]:
-    """Each path's metadata, and a folder's entries, so any change to them shows."""
+    """Whether each folder exists, and each link's or file's target, time and size, so any change to them shows.
+
+    A folder's other entries aren't compared, because the tools add and change their own files while they run.
+    """
     state: dict[str, object] = {}
     for path in paths:
         try:
@@ -224,10 +261,10 @@ def snapshot(paths: list[Path]) -> dict[str, object]:
         except FileNotFoundError:
             state[str(path)] = None
             continue
-        entries = None
         if path.is_dir() and not is_link(path):
-            entries = sorted((child.name, os.lstat(child).st_mtime_ns) for child in path.iterdir())
-        state[str(path)] = (st.st_mtime_ns, st.st_size, entries)
+            state[str(path)] = "folder"
+        else:
+            state[str(path)] = (os.readlink(path) if is_link(path) else None, st.st_mtime_ns, st.st_size)
     return state
 
 
@@ -242,11 +279,42 @@ def entries(folder: Path) -> list[Path]:
 
 
 def installer_targets() -> list[Path]:
-    """Every folder and file the installer could change, as this machine's real environment names them."""
+    """Every path the installer could create or change, as this machine's real environment names them.
+
+    That's each agent folder, each skill's link in it, and each tool's global instructions file. The
+    installer removes only links into its own checkout, which here is the throwaway copy.
+    """
+    skills = [p.name for p in (ROOT / "skills").iterdir() if (p / "SKILL.md").is_file()]
     folders = list(installer.known_folders().values())
     files = [path for (_, _, path, _) in installer.instruction_tools().values()]
     files.append(installer.codex_home() / "AGENTS.override.md")
-    return folders + [p.parent for p in files] + files
+    return folders + [folder / name for folder in folders for name in skills] + files
+
+
+class SnapshotTests(unittest.TestCase):
+    """The real-home snapshot sees what the installer could change, and not what the tools change themselves."""
+
+    def test_only_the_installers_own_paths_count(self) -> None:
+        home = Path(tempfile.mkdtemp(prefix="snapshot-home-"))
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        env = {k: v for k, v in os.environ.items() if k != "CODEX_HOME"}
+        with mock.patch.object(Path, "home", return_value=home), mock.patch.dict(os.environ, env, clear=True):
+            (home / ".codex").mkdir()
+            (home / ".codex" / "AGENTS.md").write_text("rules\n", encoding="utf-8")
+            (home / ".agents" / "skills").mkdir(parents=True)
+            targets = installer_targets()
+            before = snapshot(targets)
+            # Codex records its own activity beside AGENTS.md, and another tool installs its own skill.
+            (home / ".codex" / "state_5.sqlite-wal").write_text("activity", encoding="utf-8")
+            (home / ".agents" / "skills" / "another-tools-skill").mkdir()
+            self.assertEqual(snapshot(targets), before)
+            # A skill's link, a new agent folder and a changed instructions file each show.
+            for change in (lambda: (home / ".agents" / "skills" / "reviewer").mkdir(),
+                           lambda: (home / ".cursor" / "skills").mkdir(parents=True),
+                           lambda: (home / ".codex" / "AGENTS.md").write_text("rules, changed\n", encoding="utf-8")):
+                change()
+                self.assertNotEqual(snapshot(targets), before)
+                before = snapshot(targets)
 
 
 class InstallerSmokeRun(unittest.TestCase):
