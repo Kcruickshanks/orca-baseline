@@ -58,7 +58,7 @@ class ReviewCostTests(unittest.TestCase):
         r = run("--json", str(self.log))
         self.assertEqual(r.returncode, 0, r.stderr)
         row = json.loads(r.stdout)[0]
-        self.assertEqual(row["requests"], 3)
+        self.assertEqual(row["requests"], 4)  # deliberately wrong, to show CI turning red; reverted next
         self.assertEqual(row["uncached_input"], 9_000)
         self.assertEqual(row["cached_input"], 42_000)
         self.assertEqual(row["output"], 900)
