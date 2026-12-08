@@ -1,0 +1,196 @@
+# Runs the tests and skill checks on every pull request and every push to main.
+# ci-result is the one check a merge requires. AGENTS.md lists the commands, to run them locally.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 7 * * 1" # Mondays at 07:23 UTC, so macOS is tested at least weekly
+  workflow_dispatch: # gh workflow run ci.yml --ref <branch>, which runs macOS too
+
+permissions:
+  contents: read
+
+# A new push cancels the run it replaces. A run cancelled before ci-result starts leaves no result.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # Git's Bash on Windows; every shell here runs with -e and -o pipefail
+
+env:
+  # The commit every job tests: a pull request's head, not GitHub's test merge commit, or the event's commit.
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.flags.outputs.code }}
+      workflow: ${{ steps.flags.outputs.workflow }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0 # the merge base with the pull request's base
+          persist-credentials: false
+      - name: Show the tested commit
+        run: |
+          echo "Tested commit: $(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+      - name: List the changed files and set the flags
+        id: flags
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # A pull request's own changes since it left its base; otherwise the event's commit.
+          # --no-renames lists a moved file under both paths, so moving one out of a watched folder counts.
+          if [ "$EVENT" = pull_request ]; then
+            git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed"
+          else
+            git diff --no-renames --name-only -z "$HEAD_SHA^" "$HEAD_SHA" > "$RUNNER_TEMP/changed"
+          fi
+          code_paths='^(scripts/|tests/|skills/[^/]+/scripts/|\.github/workflows/)'
+          workflow_paths='^\.github/workflows/'
+          code=false
+          workflow=false
+          while IFS= read -r -d '' path; do
+            echo "changed: $path"
+            if [[ $path =~ $code_paths ]]; then code=true; fi
+            if [[ $path =~ $workflow_paths ]]; then workflow=true; fi
+          done < "$RUNNER_TEMP/changed"
+          echo "code=$code workflow=$workflow"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "workflow=$workflow" >> "$GITHUB_OUTPUT"
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+      - name: Fetch PR 29's head, for its replay test
+        # PR 29 was squash-merged and its branch deleted, so its commits are reachable only from this ref.
+        run: git fetch --no-tags origin +refs/pull/29/head:refs/remotes/origin/pull/29
+      - name: Show the tested commit
+        run: |
+          echo "Tested commit: $(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.10.12"
+          python-version: "3.13.5"
+          enable-cache: false
+      - name: Run the tests and skill checks
+        run: |
+          uv --version
+          uv run --no-project python --version
+          uv run --no-project --with PyYAML==6.0.4 python -m unittest discover -s tests -v
+      - name: Check whitespace against the base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git diff --check "$BASE_SHA...$HEAD_SHA"
+
+  windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+      - name: Fetch PR 29's head, for its replay test
+        run: git fetch --no-tags origin +refs/pull/29/head:refs/remotes/origin/pull/29
+      - name: Show the tested commit
+        run: |
+          echo "Tested commit: $(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.10.12"
+          python-version: "3.13.5"
+          enable-cache: false
+      - name: Run the tests and the installer smoke run
+        # The installer smoke run is InstallerSmokeRun in tests/test_repo_checks.py.
+        run: |
+          uv --version
+          uv run --no-project python --version
+          uv run --no-project --with PyYAML==6.0.4 python -m unittest discover -s tests -v
+
+  macos:
+    needs: changes
+    if: needs.changes.outputs.workflow == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+      - name: Fetch PR 29's head, for its replay test
+        run: git fetch --no-tags origin +refs/pull/29/head:refs/remotes/origin/pull/29
+      - name: Show the tested commit
+        run: |
+          echo "Tested commit: $(git rev-parse HEAD)"
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.10.12"
+          python-version: "3.13.5"
+          enable-cache: false
+      - name: Run the tests and the installer smoke run
+        # The installer smoke run is InstallerSmokeRun in tests/test_repo_checks.py.
+        run: |
+          uv --version
+          uv run --no-project python --version
+          uv run --no-project --with PyYAML==6.0.4 python -m unittest discover -s tests -v
+
+  ci-result:
+    needs: [changes, linux, windows, macos]
+    if: always() # runs whatever the other jobs did, so a failed or cancelled one fails it instead of skipping it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Pass only if every expected job passed
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          WORKFLOW: ${{ needs.changes.outputs.workflow }}
+          LINUX: ${{ needs.linux.result }}
+          WINDOWS: ${{ needs.windows.result }}
+          MACOS: ${{ needs.macos.result }}
+        run: |
+          echo "Tested commit: $HEAD_SHA"
+          failed=0
+          fail() { echo "::error::$1"; failed=1; }
+          echo "changes: $CHANGES (code=$CODE, workflow=$WORKFLOW)"
+          [ "$CHANGES" = success ] || fail "changes finished as '$CHANGES', not success"
+          [ "$CODE" = true ] || [ "$CODE" = false ] || fail "changes set code to '$CODE', not true or false"
+          [ "$WORKFLOW" = true ] || [ "$WORKFLOW" = false ] || fail "changes set workflow to '$WORKFLOW', not true or false"
+          macos_expected=$WORKFLOW
+          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then macos_expected=true; fi
+          # An expected job must succeed. A job that wasn't expected may only be skipped, or pass.
+          expect() {
+            echo "$1: $2 (expected: $3)"
+            if [ "$3" = true ]; then
+              [ "$2" = success ] || fail "$1 was expected to pass and finished as '$2'"
+            else
+              [ "$2" = skipped ] || [ "$2" = success ] || fail "$1 wasn't expected and finished as '$2'"
+            fi
+          }
+          expect linux "$LINUX" true
+          expect windows "$WINDOWS" "$CODE"
+          expect macos "$MACOS" "$macos_expected"
+          exit "$failed"
