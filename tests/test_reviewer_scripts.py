@@ -2,7 +2,7 @@
 
 Run from the repo root:
 
-    uv run --no-project python -m unittest discover -s tests -v
+    uv run --no-project --with PyYAML==6.0.4 python -m unittest discover -s tests -v
 
 They build throwaway Git repos and use a fake `gh` (tests/fake_gh.py), so they
 need Git but no network. The PR #29 check uses commits from this repo's own

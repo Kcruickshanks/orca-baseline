@@ -1,6 +1,6 @@
 """Tests for scripts/review_cost.py, which reads review session logs.
 
-    uv run --no-project python -m unittest discover -s tests -v
+    uv run --no-project --with PyYAML==6.0.4 python -m unittest discover -s tests -v
 """
 
 from __future__ import annotations
