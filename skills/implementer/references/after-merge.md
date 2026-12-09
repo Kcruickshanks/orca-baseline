@@ -1,6 +1,6 @@
 # Implementer: after the owner says merge
 
-Merge only when the owner tells you to. For a quick change, follow step 4 of `quick-lane.md` instead of this file. Otherwise, in order:
+Merge only when the owner tells you to. For a quick change, follow step 4 of `quick-lane.md`, which uses only steps 3, 5 and 7 below. Otherwise, in order:
 
 1. Run the merge script for each pull request in the change, first as a dry run:
 

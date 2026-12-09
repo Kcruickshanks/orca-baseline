@@ -988,8 +988,8 @@ class QuickTests(MergeTestCase):
         self.assertIn("leave the quick lane", out.stdout.splitlines()[-1])
 
     def test_a_closing_keyword_in_the_title_or_a_commit_message_is_refused(self):
-        # GitHub's own list of issues a pull request closes comes from its body and sidebar, but a squash merge
-        # puts the title and the commit messages on main, where a keyword closes the issue it names.
+        # GitHub's own list of the issues a pull request closes may leave out a keyword in the title or a commit
+        # message, but a squash merge puts both on main, where the keyword closes the issue it names.
         cases = {
             "title": ("title", "Make the heading bigger, fixes acme/widgets#5",
                       "the title says \"fixes acme/widgets#5\""),
