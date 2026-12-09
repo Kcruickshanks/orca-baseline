@@ -838,10 +838,264 @@ class TwoPullRequestTests(MergeTestCase):
         self.assertRefused(self.s.merge(pr=self.other), "doesn't name one full candidate commit for acme/template#4")
 
 
+def changed(path: str, status: str = "modified", previous: str | None = None) -> dict:
+    """One entry of a pull request's file listing, as GitHub's pulls/<N>/files sends it."""
+    return {"filename": path, "status": status, **({"previous_filename": previous} if previous else {})}
+
+
+QUICK_AGENTS = ("# Project specifics\n\n- **Required checks:** `ci-result`\n"
+                "- **Quick paths:** `src/styles/**`, `public/images/*.png` <!-- cosmetic only -->\n")
+
+
+class QuickTests(MergeTestCase):
+    """Quick mode: a labelled pull request with no issue and no verdict, judged by the base branch's quick paths.
+
+    The defaults merge: the `quick` label, one stylesheet changed inside the quick
+    paths, no issue closed, `ci-result` green on the head, and that head shown.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.s.state["reviews"][PR] = []
+        self.s.state["comments"][PR] = []
+        self.s.agents("acme/widgets", "main", QUICK_AGENTS)
+        self.s.state["prs"][PR].update(
+            labels=["quick"], title="Make the heading bigger", files=[changed("src/styles/heading.css")],
+            commits=[{"oid": HEAD, "messageHeadline": "Make the heading bigger", "messageBody": ""}])
+
+    def quick(self, *args: str, shown: str = HEAD, **kw) -> subprocess.CompletedProcess:
+        return self.s.merge("--quick", "--shown", shown, *args, contract=None, **kw)
+
+    def files(self, *files: dict) -> None:
+        self.s.state["prs"][PR]["files"] = list(files)
+
+    def test_a_change_inside_the_quick_paths_with_its_check_green_merges(self):
+        self.files(changed("src/styles/heading.css"), changed("src/styles/themes/dark.css", "added"),
+                   changed("public/images/logo.png", "removed"),
+                   changed("src/styles/title.css", "renamed", previous="src/styles/heading-old.css"))
+        out = self.quick(own_process=True)
+        self.assertMerged(out)
+        merge, = self.s.merges()
+        self.assertEqual(merge, ["pr", "merge", "7", "--repo", "acme/widgets", "--squash", "--match-head-commit", HEAD])
+        self.assertIn("quick paths: `src/styles/**`, `public/images/*.png`", out.stdout)
+        self.assertIn("file: renamed src/styles/heading-old.css -> src/styles/title.css", out.stdout)
+        self.assertIn("`ci-result` succeeded", out.stdout)
+        # No verdict, review request or issue is read.
+        self.assertFalse(any(any("/reviews" in a or "/comments" in a or "/issues/" in a for a in c)
+                             for c in self.s.state["log"]), self.s.state["log"])
+
+    def test_a_path_outside_the_quick_paths_is_refused_whether_changed_added_or_deleted(self):
+        cases = {
+            "modified": "it changes src/app/state.js, which isn't in the quick paths",
+            "added": "it adds src/app/state.js, which isn't in the quick paths",
+            "removed": "it deletes src/app/state.js, which isn't in the quick paths",
+        }
+        for status, reason in cases.items():
+            with self.subTest(status=status):
+                self.files(changed("src/styles/heading.css"), changed("src/app/state.js", status))
+                out = self.quick()
+                self.assertRefused(out, reason)
+                self.assertIn("leave the quick lane", out.stdout.splitlines()[-1])
+
+    def test_a_pattern_matches_the_whole_path_and_star_stays_in_one_folder(self):
+        for path in ("public/images/icons/logo.png", "src/stylesheet.css", "src/styles", "public/images/logo.svg",
+                     "lib/src/styles/a.css"):
+            with self.subTest(path=path):
+                self.files(changed(path))
+                self.assertRefused(self.quick(), f"it changes {path}, which isn't in the quick paths")
+
+    def test_a_rename_with_either_side_outside_the_quick_paths_is_refused(self):
+        cases = (("src/styles/state.css", "src/app/state.js"), ("src/app/heading.css", "src/styles/heading.css"))
+        for new, old in cases:
+            with self.subTest(old=old, new=new):
+                self.files(changed(new, "renamed", previous=old))
+                outside = new if new.startswith("src/app/") else old
+                self.assertRefused(self.quick(), f"it renames {old} to {new}, and {outside} isn't in the quick paths")
+
+    def test_agents_md_or_github_is_refused_even_when_the_quick_paths_include_them(self):
+        self.s.agents("acme/widgets", "main", "Required checks: `ci-result`\n"
+                                              "Quick paths: `**`, `AGENTS.md`, `.github/**`, `docs/**`\n")
+        cases = {
+            "AGENTS.md": "it changes AGENTS.md, and a quick change never touches an AGENTS.md",
+            "docs/agents.md": "it changes docs/agents.md, and a quick change never touches an AGENTS.md",
+            ".github/workflows/ci.yml": "it changes .github/workflows/ci.yml, and a quick change never touches "
+                                        "anything under .github/",
+        }
+        for path, reason in cases.items():
+            with self.subTest(path=path):
+                self.files(changed("src/styles/heading.css"), changed(path))
+                self.assertRefused(self.quick(), reason)
+        with self.subTest(path="a rename out of .github/"):
+            self.files(changed("docs/ci.yml", "renamed", previous=".github/workflows/ci.yml"))
+            self.assertRefused(self.quick(), "it renames .github/workflows/ci.yml to docs/ci.yml, and a quick "
+                                             "change never touches anything under .github/")
+
+    def test_a_pull_request_that_widens_the_quick_paths_in_its_own_agents_md_is_judged_by_the_base_branchs_line(self):
+        widened = QUICK_AGENTS.replace("`src/styles/**`", "`src/**`")
+        self.s.agents("acme/widgets", HEAD, widened)
+        self.s.agents("acme/widgets", "quick/bigger-heading", widened)
+        self.files(changed("AGENTS.md"), changed("src/app/state.js"))
+        out = self.quick()
+        # Both problems are named: the base branch's `src/styles/**` doesn't cover src/app/state.js.
+        self.assertRefused(out, "it changes AGENTS.md, and a quick change never touches an AGENTS.md; "
+                                "it changes src/app/state.js, which isn't in the quick paths")
+        reads = [a for c in self.s.state["log"] for a in c if "/contents/AGENTS.md" in a]
+        self.assertEqual(reads, ["repos/acme/widgets/contents/AGENTS.md?ref=main"])
+
+    def test_a_quick_paths_line_it_cant_read_is_refused(self):
+        cases = {
+            "Quick paths: src/styles/**": "it names no pattern in backticks",
+            "Quick paths:": "it names no pattern in backticks",
+            "Quick paths: ``": "a pattern is empty",
+            "- **Quick paths:** `src/styles/**`, then docs": "it has text outside the backticks",
+            "Quick paths: `/src/styles/**`": "`/src/styles/**` starts with /",
+            "Quick paths: `src\\styles\\**`": "uses \\",
+            "Quick paths: `src/styles/`": "`src/styles/` has an empty folder name",
+            "Quick paths: `src//styles/*`": "has an empty folder name",
+            "Quick paths: `src/../app/**`": "`src/../app/**` uses . or ..",
+            "Quick paths: `src/**.css`": "uses ** inside a name",
+            "Quick paths: `src/[ab]/*.css`": "uses [, ], {, } or !",
+            "Quick paths: `src/{a,b}/*.css`": "uses [, ], {, } or !",
+            "Quick paths: ` src/styles/**`": "has a space at either end",
+            "**Quick paths** `src/styles/**`": "its label isn't written as `Quick paths:`",
+            "Quick paths: `src/styles/**`\nQuick paths: none": "has 2 `Quick paths:` lines; it needs exactly one",
+        }
+        for line, reason in cases.items():
+            with self.subTest(line=line):
+                self.s.agents("acme/widgets", "main", f"Required checks: `ci-result`\n{line}\n")
+                out = self.quick()
+                self.assertRefused(out, reason)
+                self.assertIn("Quick paths:", out.stdout.splitlines()[-2])
+
+    def test_no_quick_paths_turns_the_lane_off(self):
+        cases = {
+            "Required checks: `ci-result`\nQuick paths: none\n": "says `Quick paths: none`, so the quick lane is off",
+            "- **Required checks:** `ci-result`\n- **Quick paths:** `none` <!-- off -->\n": "says `Quick paths: none`",
+            "Required checks: `ci-result`\n": "has no `Quick paths:` line, so the quick lane is off",
+        }
+        for text, reason in cases.items():
+            with self.subTest(text=text):
+                self.s.agents("acme/widgets", "main", text)
+                self.assertRefused(self.quick(), reason)
+        with self.subTest(text="no AGENTS.md"):
+            del self.s.state["files"]["acme/widgets@main:AGENTS.md"]
+            self.assertRefused(self.quick(), "has no `Quick paths:` line, so the quick lane is off")
+
+    def test_a_pull_request_that_closes_an_issue_is_refused(self):
+        self.s.state["prs"][PR]["closes"] = [ISSUE_URL]
+        out = self.quick()
+        self.assertRefused(out, f"acme/widgets#7 closes {ISSUE_URL}, and a quick change closes no issue")
+        self.assertIn("leave the quick lane", out.stdout.splitlines()[-1])
+
+    def test_a_closing_keyword_in_the_title_or_a_commit_message_is_refused(self):
+        # GitHub's own list of issues a pull request closes comes from its body and sidebar, but a squash merge
+        # puts the title and the commit messages on main, where a keyword closes the issue it names.
+        cases = {
+            "title": ("title", "Make the heading bigger, fixes acme/widgets#5",
+                      "the title says \"fixes acme/widgets#5\""),
+            "headline": ("messageHeadline", "Closes #5", f"commit {HEAD[:7]}'s message says \"Closes #5\""),
+            "body": ("messageBody", "Done.\n\nResolved: https://github.com/acme/widgets/issues/5",
+                     "says \"Resolved: https://github.com/acme/widgets/issues/5\""),
+        }
+        for case, (where, text, reason) in cases.items():
+            with self.subTest(case=case):
+                self.setUp()
+                pr = self.s.state["prs"][PR]
+                if where == "title":
+                    pr["title"] = text
+                else:
+                    pr["commits"][0][where] = text
+                self.assertRefused(self.quick(), reason)
+        with self.subTest(case="a number that isn't an issue reference"):
+            self.setUp()
+            self.s.state["prs"][PR]["title"] = "Fix the heading's #3 spacing token, close to the logo"
+            self.assertMerged(self.quick())
+
+    def test_a_pull_request_without_the_quick_label_is_refused(self):
+        self.s.state["prs"][PR]["labels"] = ["design"]
+        self.assertRefused(self.quick(), "acme/widgets#7 isn't labelled `quick`")
+        self.s.state["prs"][PR]["labels"] = ["Quick"]
+        self.assertMerged(self.quick())
+
+    def test_a_project_with_no_required_check_is_refused(self):
+        cases = {
+            "- **Required checks:** none\n": "AGENTS.md on acme/widgets's main branch says `Required checks: none`",
+            "# Verification\n": "AGENTS.md on acme/widgets's main branch has no `Required checks:` line",
+        }
+        for text, reason in cases.items():
+            with self.subTest(text=text):
+                self.s.agents("acme/widgets", "main", text + "Quick paths: `src/styles/**`\n")
+                out = self.quick()
+                self.assertRefused(out, reason)
+                self.assertIn("so the quick lane is off", out.stdout.splitlines()[-2])
+
+    def test_a_required_check_that_didnt_succeed_is_refused(self):
+        self.s.state["runs"]["acme/widgets"] = []
+        self.s.run_ci("acme/widgets", HEAD, [[("ci-result", "in_progress", None)]])
+        out = self.quick()
+        self.assertRefused(out, "`ci-result` is pending (in_progress)")
+        self.assertIn("gh pr checks 7 --repo acme/widgets --watch", out.stdout.splitlines()[-1])
+
+    def test_a_head_that_isnt_the_shown_commit_is_refused(self):
+        out = self.quick(shown=OLD)
+        self.assertRefused(out, f"the head is {HEAD}, but the owner was shown {OLD}")
+        self.assertIn("show the owner the head", out.stdout.splitlines()[-1])
+        self.assertMerged(self.quick(shown=HEAD.upper()))
+
+    def test_a_listing_shorter_than_the_changed_file_count_is_refused(self):
+        # GitHub lists at most 3,000 files; anything it leaves out can't be checked.
+        self.s.state["prs"][PR]["changed_files"] = 3001
+        self.assertRefused(self.quick(), "GitHub listed 1 of the 3001 files acme/widgets#7 changes")
+
+    def test_dry_run_merges_nothing_and_a_merged_pull_request_reports_its_merge(self):
+        out = self.quick("--dry-run")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual(out.stdout.splitlines()[-1], f"dry run: would merge {HEAD}")
+        self.assertEqual(self.s.merges(), [])
+        merged = sha("merge")
+        self.s.add_pr(PR, HEAD, state="MERGED", merge_commit=merged)
+        out = self.quick(shown=OLD)
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual(out.stdout.splitlines()[-1], f"merged {merged}")
+
+    def test_quick_path_patterns_match_whole_paths(self):
+        cases = {
+            "src/styles/**": (["src/styles/a.css", "src/styles/x/y/z.css"], ["src/styles", "src/stylesheet/a.css"]),
+            "public/images/*.png": (["public/images/a.png", "public/images/.png"],
+                                    ["public/images/x/a.png", "public/images/a.png.js"]),
+            "**/*.css": (["a.css", "x/y/a.css"], ["a.scss", "x/a.css.map"]),
+            "src/**/theme.css": (["src/theme.css", "src/a/b/theme.css"], ["src/a/theme.css.bak", "theme.css"]),
+            "docs/?.md": (["docs/a.md"], ["docs/ab.md", "docs//.md"]),
+            "a+b (1)/*.txt": (["a+b (1)/x.txt"], ["aab (1)/x.txt"]),
+        }
+        for pattern, (yes, no) in cases.items():
+            with self.subTest(pattern=pattern):
+                regex = merge_script.quick_regex(pattern)
+                self.assertEqual([p for p in yes if not regex.fullmatch(p)], [])
+                self.assertEqual([p for p in no if regex.fullmatch(p)], [])
+
+
 class ArgumentTests(unittest.TestCase):
     def run_merge(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(MERGE), *args], capture_output=True, text=True, encoding="utf-8",
                               env=dict(os.environ, REVIEWER_GH=str(FAKE_GH), FAKE_GH_STATE="unused"), timeout=60)
+
+    def test_quick_mode_takes_a_full_shown_commit_and_nothing_from_the_review_path(self):
+        cases = (
+            (["--quick"], "--quick needs --shown"),
+            (["--shown", HEAD], "--shown goes with --quick"),
+            (["--quick", "--shown", HEAD[:7]], "--shown needs a full 40-character commit id"),
+            (["--quick", "--shown", HEAD, "--contract", ISSUE], "--quick takes no --contract"),
+            (["--quick", "--shown", HEAD, "--contract", "none"], "--quick takes no --contract"),
+            (["--quick", "--shown", HEAD, "--accepted", HEAD, "--decision", "x", "--reason", "y"],
+             "--quick takes no --accepted, --decision or --reason"),
+            (["--quick", "--shown", HEAD, "--checks-only"], "--quick and --checks-only don't go together"),
+        )
+        for args, message in cases:
+            with self.subTest(args=args):
+                out = self.run_merge("--pr", PR, *args)
+                self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+                self.assertIn(message, out.stderr)
 
     def test_the_contract_is_required_except_for_checks_only(self):
         out = self.run_merge("--pr", PR)

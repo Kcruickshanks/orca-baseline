@@ -3,7 +3,10 @@
 State lives in the JSON file named by FAKE_GH_STATE, which the tests build:
 
 - user: the logged-in account, which `gh api user` reports.
-- prs: "<owner>/<repo>#<N>" -> {state, head, base, merge_commit}.
+- prs: "<owner>/<repo>#<N>" -> {state, head, base, merge_commit}, and for quick
+  mode: title, labels (names), closes (issue URLs, as closingIssuesReferences),
+  commits (as `gh pr view --json commits` gives them), files (as pulls/<N>/files
+  lists them), and changed_files, which defaults to the number of files.
 - reviews, comments: "<owner>/<repo>#<N>" -> a list of review or comment objects,
   as the REST API returns them. Comments cover issues and pull requests alike.
 - issues: "<owner>/<repo>#<N>" -> an issue object; its "last_edited_at" is what
@@ -101,6 +104,11 @@ def pr_command(state: dict, argv: list[str]) -> int:
             "baseRefName": pr["base"],
             "mergeCommit": {"oid": pr["merge_commit"]} if pr.get("merge_commit") else None,
             "url": f"https://github.com/{opts['--repo']}/pull/{number}",
+            "title": pr.get("title", ""),
+            "labels": [{"name": n} for n in pr.get("labels", [])],
+            "closingIssuesReferences": [{"url": u, "number": int(u.rsplit("/", 1)[1])} for u in pr.get("closes", [])],
+            "changedFiles": pr.get("changed_files", len(pr.get("files", []))),
+            "commits": pr.get("commits", []),
         }
         print(json.dumps({k: view[k] for k in opts["--json"].split(",")}))
         return 0
@@ -186,6 +194,9 @@ def api_command(state: dict, argv: list[str]) -> int:
         return fail("HTTP 503: Service Unavailable")
     if rest[0] == "pulls" and rest[2:] == ["reviews"]:
         return emit(find(state["reviews"], f"{repo}#{rest[1]}", []), lines)
+    if rest[0] == "pulls" and rest[2:] == ["files"]:
+        pr = find(state["prs"], f"{repo}#{rest[1]}")
+        return emit(pr.get("files", []) if pr else [], lines)
     if rest[:2] == ["issues", "comments"]:
         for items in state["comments"].values():
             for item in items:

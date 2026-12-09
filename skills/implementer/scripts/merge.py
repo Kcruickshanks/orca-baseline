@@ -5,6 +5,7 @@
 
     uv run merge.py --pr <owner>/<repo>#<N> --contract <owner>/<repo>#<issue>
       [--accepted <commit> --decision <link> --reason <text>] [--dry-run | --checks-only]
+    uv run merge.py --pr <owner>/<repo>#<N> --quick --shown <commit> [--dry-run]
 
 It counts only reviews and comments by the account gh is logged in as. In order:
 
@@ -39,6 +40,25 @@ It counts only reviews and comments by the account gh is logged in as. In order:
 
 `--checks-only` runs only step 5, on the head. `--dry-run` runs every step,
 but posts nothing and merges nothing.
+
+`--quick --shown <commit>` merges a quick change, which has no issue and no
+review (the implementer's references/quick-lane.md). It reads no verdict, and
+after step 1 it refuses unless all of these hold:
+
+- the head is the full commit given as --shown, the one shown to the owner;
+- the pull request has the `quick` label and closes no issue: GitHub links none
+  to it, and neither its title nor a commit message, which a squash merge puts
+  on main, holds a closing keyword such as `Fixes #5`;
+- AGENTS.md on the base branch has one `Quick paths:` line, with glob patterns
+  in backticks, separated by commas. `none`, no line, or a line it can't read
+  refuses. A pattern matches a whole path from the repo root: `*` and `?` stay
+  within one folder name, and `**` as a whole folder name matches any number of
+  folders;
+- every path the change adds, changes or deletes, and both sides of every
+  rename, matches a quick path, and none is an AGENTS.md or under `.github/`,
+  whatever the patterns say;
+- step 5 passes with at least one required check named, so `Required checks:
+  none` or no line refuses.
 
 Exit codes: 0 merged (with --dry-run, it would merge; with --checks-only, the
 checks passed); 1 refused, with the reason and the next step on the last two
@@ -104,11 +124,26 @@ COMMIT_LINE = re.compile(
 )
 COMMENT_LINK = re.compile(r"https?://github\.com/([^/\s]+)/([^/\s]+)/(?:pull|issues)/(\d+)#issuecomment-(\d+)")
 PR_REF = re.compile(r"https?://github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)|\b([\w.-]+)/([\w.-]+)#(\d+)")
-# Any line that starts with the field counts as the field; its label's emphasis must then be closed and its value
-# must be `none` or check names in backticks, so a typo stops the merge instead of waiving the checks.
-REQUIRED_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*Required checks\b", re.IGNORECASE)
-REQUIRED_VALUE = re.compile(
-    r"^[ \t]*(?:[-*+][ \t]+)?(?:(\*\*|__|\*|_)Required checks(?:\1:|:\1)|Required checks:)[ \t]*(.*)$", re.IGNORECASE)
+# AGENTS.md's one-line fields. Any line that starts with the field counts as the field; its label's emphasis must then
+# be closed and its value must be `none` or names in backticks, so a typo stops the merge instead of waiving a rule.
+def field_line(name: str) -> re.Pattern:
+    return re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?[*_]*{name}\b", re.IGNORECASE)
+
+
+def field_value(name: str) -> re.Pattern:
+    return re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?(?:(\*\*|__|\*|_){name}(?:\1:|:\1)|{name}:)[ \t]*(.*)$", re.IGNORECASE)
+
+
+REQUIRED_LINE, REQUIRED_VALUE = field_line("Required checks"), field_value("Required checks")
+QUICK_LINE, QUICK_VALUE = field_line("Quick paths"), field_value("Quick paths")
+QUICK_LABEL = "quick"
+LEAVE = "leave the quick lane, as the implementer skill's references/quick-lane.md says"
+# A closing keyword and the issue it names, as GitHub reads them in a commit message that reaches the default branch.
+CLOSING = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+"
+    r"(?:https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+|[\w.-]+/[\w.-]+#\d+|#\d+)\b",
+    re.IGNORECASE,
+)
 FINDINGS_START = re.compile(r"^\W*Blocking findings\W*", re.IGNORECASE)
 # Any other field of the verdict format ends the blocking findings, in whatever order the reviewer wrote them.
 FINDINGS_END = re.compile(
@@ -590,15 +625,28 @@ class Check:
         return (self.conclusion or "no conclusion") if self.status == "completed" else f"pending ({self.status})"
 
 
-def required_checks(owner: str, repo: str, base: str) -> list[str] | None:
-    """The check names on the base branch's `Required checks:` line, [] for `none`, None for no line."""
+@dataclass
+class Agents:
+    text: str | None  # None when the base branch has no AGENTS.md
+    where: str
+
+
+def read_agents(owner: str, repo: str, base: str) -> Agents:
+    """AGENTS.md as it is on the base branch, so a pull request can't change the rules it's judged by."""
     where = f"AGENTS.md on {owner}/{repo}'s {base} branch"
     data = api(f"repos/{owner}/{repo}/contents/AGENTS.md?ref={urllib.parse.quote(base, safe='')}", where)
     if data is None:
-        return None
+        return Agents(None, where)
     if data.get("encoding") != "base64":
         raise Unknown(f"couldn't read {where}: GitHub sent it as {data.get('encoding')!r}")
-    text = base64.b64decode(data.get("content") or "").decode("utf-8", "replace")
+    return Agents(base64.b64decode(data.get("content") or "").decode("utf-8", "replace"), where)
+
+
+def required_checks(agents: Agents) -> list[str] | None:
+    """The check names on the base branch's `Required checks:` line, [] for `none`, None for no line."""
+    text, where = agents.text, agents.where
+    if text is None:
+        return None
     lines = [line for line in text.splitlines() if REQUIRED_LINE.match(line)]
     if not lines:
         return None
@@ -663,10 +711,17 @@ def other_checks(owner: str, repo: str, sha: str) -> list[Check]:
     return checks
 
 
-def check_commit(pr: Key, sha: str, base: str) -> str:
-    """Refuse unless the head's required checks passed; return a one-line summary."""
+def check_commit(pr: Key, sha: str, base: str, agents: Agents | None = None, quick: bool = False) -> str:
+    """Refuse unless the head's required checks passed; return a one-line summary.
+
+    A quick change needs at least one named check, so `none` or no line refuses it.
+    """
     owner, repo, number = pr
-    names = required_checks(owner, repo, base)
+    agents = agents or read_agents(owner, repo, base)
+    names = required_checks(agents)
+    if quick and not names:
+        said = "says `Required checks: none`" if names == [] else "has no `Required checks:` line"
+        raise Refused(f"{agents.where} {said}, so the quick lane is off: it needs a required check to pass", LEAVE)
     if names == []:
         print(f"warning: AGENTS.md on {base} says `Required checks: none`, so no check was required")
         return "no checks required"
@@ -716,7 +771,191 @@ def next_step(pending: bool, failed: bool, missing: bool, pr: Key) -> str:
     return f"wait for the checks to finish (gh pr checks {number} --repo {owner}/{repo} --watch), then run this again"
 
 
+# --- the quick lane ---------------------------------------------------------------------------
+
+
+def pattern_problem(pattern: str) -> str | None:
+    """Why a quick-path pattern can't be read, or None. Anything outside the documented syntax is refused."""
+    if not pattern:
+        return "a pattern is empty"
+    if pattern != pattern.strip():
+        return f"`{pattern}` has a space at either end"
+    if pattern.startswith("/"):
+        return f"`{pattern}` starts with /, but patterns start at the repo root without one"
+    if "\\" in pattern:
+        return f"`{pattern}` uses \\, but folders are separated by /"
+    if re.search(r"[\[\]{}!]", pattern):
+        return f"`{pattern}` uses [, ], {{, }} or !, which quick paths don't support"
+    parts = pattern.split("/")
+    if "" in parts:
+        return f"`{pattern}` has an empty folder name"
+    if any(part in (".", "..") for part in parts):
+        return f"`{pattern}` uses . or .."
+    if any("**" in part and part != "**" for part in parts):
+        return f"`{pattern}` uses ** inside a name, but ** must be a whole folder name, as in `src/**/*.css`"
+    return None
+
+
+def quick_regex(pattern: str) -> re.Pattern:
+    """A regular expression that matches a whole repo-relative path, as the quick-path pattern does.
+
+    `*` matches any characters within one folder or file name, `?` one character
+    within it, and `**` as a whole name any number of folders, none included,
+    except at the end, where it matches everything below the folder before it.
+    """
+    parts, out = pattern.split("/"), ""
+    for i, part in enumerate(parts):
+        last = i == len(parts) - 1
+        if part == "**":
+            out += "[^/]+(?:/[^/]+)*" if last else "(?:[^/]+/)*"
+            continue
+        out += "".join("[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c) for c in part)
+        out += "" if last else "/"
+    return re.compile(out)
+
+
+def quick_paths(agents: Agents) -> list[str]:
+    """The patterns on the base branch's `Quick paths:` line. `none`, no line or one it can't read refuses."""
+    text, where = agents.text, agents.where
+    lines = [line for line in (text or "").splitlines() if QUICK_LINE.match(line)]
+    if not lines:
+        raise Refused(f"{where} has no `Quick paths:` line, so the quick lane is off", LEAVE)
+    if len(lines) > 1:
+        raise Refused(f"{where} has {len(lines)} `Quick paths:` lines; it needs exactly one", ASK)
+    line = lines[0]
+
+    def unreadable(why: str) -> Refused:
+        return Refused(f"can't read the `Quick paths:` line in {where}, {line.strip()!r}: {why}. Write `Quick paths:` "
+                       "and then glob patterns in backticks, separated by commas, or `none`", ASK)
+
+    m = QUICK_VALUE.match(line)
+    if not m:
+        raise unreadable("its label isn't written as `Quick paths:`")
+    value = re.sub(r"<!--.*?-->", "", m.group(2)).strip()
+    if re.fullmatch(r"none|`none`", value, re.IGNORECASE):
+        raise Refused(f"{where} says `Quick paths: none`, so the quick lane is off", LEAVE)
+    patterns = re.findall(r"`([^`]*)`", value)
+    if not patterns:
+        raise unreadable("it names no pattern in backticks")
+    if re.sub(r"\band\b|[\s,;]", "", re.sub(r"`[^`]*`", "", value)):
+        raise unreadable("it has text outside the backticks")
+    for pattern in patterns:
+        if problem := pattern_problem(pattern):
+            raise unreadable(problem)
+    return list(dict.fromkeys(patterns))
+
+
+def never_quick(path: str) -> str | None:
+    """What a quick change may never touch, whatever the quick paths say: an AGENTS.md, or anything under .github/."""
+    parts = path.split("/")
+    if parts[-1].lower() == "agents.md":
+        return "an AGENTS.md"
+    if parts[0].lower() == ".github":
+        return "anything under .github/"
+    return None
+
+
+VERBS = {"added": "adds", "removed": "deletes", "renamed": "renames", "copied": "copies"}
+
+
+def check_quick_files(pr: Key, patterns: list[str], changed: int) -> None:
+    """Refuse unless every path the change touches, both sides of a rename included, is a quick path."""
+    owner, repo, number = pr
+    files = api_list(f"repos/{owner}/{repo}/pulls/{number}/files?per_page=100", ".[]", "the pull request's files")
+    if len(files) != changed:
+        raise Refused(f"GitHub listed {len(files)} of the {changed} files {show(pr)} changes, so the rest can't be "
+                      "checked", ASK)
+    regexes = [quick_regex(p) for p in patterns]
+    problems = []
+    for f in files:
+        path, status, before = f.get("filename") or "", f.get("status") or "changed", f.get("previous_filename")
+        sides = [before, path] if before and before != path else [path]
+        what = f"{before} to {path}" if len(sides) == 2 else path
+        print(f"file: {status} {' -> '.join(sides)}")
+        verb = VERBS.get(status, "changes")
+        if never := next((n for side in sides if (n := never_quick(side))), None):
+            problems.append(f"it {verb} {what}, and a quick change never touches {never}")
+        elif outside := [side for side in sides if not any(r.fullmatch(side) for r in regexes)]:
+            problems.append(f"it {verb} {what}, and {outside[0]} isn't in the quick paths" if len(sides) == 2
+                            else f"it {verb} {what}, which isn't in the quick paths")
+    if problems:
+        raise Refused("; ".join(problems), LEAVE)
+
+
+def check_quick_pr(pr: Key) -> int:
+    """Refuse unless the pull request is labelled quick and closes no issue; return how many files it changes."""
+    owner, repo, number = pr
+    out = gh("pr", "view", str(number), "--repo", f"{owner}/{repo}", "--json",
+             "labels,closingIssuesReferences,title,commits,changedFiles")
+    if out.returncode != 0:
+        raise Unknown(f"couldn't read {show(pr)}'s labels, issues and commits: {first_error(out)}")
+    try:
+        view = json.loads(out.stdout)
+    except json.JSONDecodeError:
+        raise Unknown(f"couldn't read {show(pr)}'s labels, issues and commits: gh's reply isn't JSON") from None
+    if QUICK_LABEL not in {(lbl.get("name") or "").lower() for lbl in view.get("labels") or []}:
+        raise Refused(f"{show(pr)} isn't labelled `{QUICK_LABEL}`",
+                      f"label it `{QUICK_LABEL}` if it took the quick lane and run this again, or {LEAVE}")
+    if closes := view.get("closingIssuesReferences") or []:
+        named = ", ".join(i.get("url") or f"#{i.get('number')}" for i in closes)
+        raise Refused(f"{show(pr)} closes {named}, and a quick change closes no issue", LEAVE)
+    texts = [("the title", view.get("title") or "")]
+    for c in view.get("commits") or []:
+        message = f"{c.get('messageHeadline') or ''}\n{c.get('messageBody') or ''}"
+        texts.append((f"commit {(c.get('oid') or '')[:7]}'s message", message))
+    for where, text in texts:
+        if m := CLOSING.search(text):
+            raise Refused(f"{where} says \"{m.group(0)}\", which closes that issue once a squash merge puts it on "
+                          "main, and a quick change closes no issue", f"reword it if no issue is meant, or {LEAVE}")
+    return int(view.get("changedFiles") or 0)
+
+
+def merge_quick(pr: Key, a: argparse.Namespace) -> int:
+    owner, repo, number = pr
+    view = pr_view(owner, repo, number)
+    state = view.get("state")
+    if state == "MERGED":
+        print(f"merged {(view.get('mergeCommit') or {}).get('oid') or '(merge commit not reported)'}")
+        return 0
+    if state != "OPEN":
+        raise Refused(f"{show(pr)} is closed without a merge")
+    head, base = (view.get("headRefOid") or "").lower(), view.get("baseRefName") or "main"
+    print(f"pull request: {show(pr)}, open, head {head}, base {base}")
+    shown = a.shown.strip().lower()
+    if head != shown:
+        raise Refused(f"the head is {head}, but the owner was shown {shown}",
+                      "show the owner the head commit, then run this again with --shown <that commit>")
+    changed = check_quick_pr(pr)
+    print(f"quick: labelled `{QUICK_LABEL}`, closes no issue, and the head is the commit shown to the owner")
+    agents = read_agents(owner, repo, base)
+    patterns = quick_paths(agents)
+    print(f"quick paths: {', '.join(f'`{p}`' for p in patterns)} ({agents.where})")
+    check_quick_files(pr, patterns, changed)
+    print(f"checks: {check_commit(pr, head, base, agents, quick=True)}")
+    return finish(pr, head, a)
+
+
 # --- the merge --------------------------------------------------------------------------------
+
+
+def finish(pr: Key, head: str, a: argparse.Namespace) -> int:
+    """Merge the cleared head, or with --dry-run say it would, and confirm the merge."""
+    owner, repo, number = pr
+    if a.dry_run:
+        print(f"dry run: would merge {head}")
+        return 0
+    out = gh("pr", "merge", str(number), "--repo", f"{owner}/{repo}", "--squash", "--match-head-commit", head,
+             timeout=MERGE_TIMEOUT)
+    after = pr_view(owner, repo, number)
+    if after.get("state") == "MERGED":
+        print(f"merged {(after.get('mergeCommit') or {}).get('oid') or '(merge commit not reported)'}")
+        return 0
+    moved = (after.get("headRefOid") or "").lower()
+    if after.get("state") == "OPEN" and moved and moved != head:
+        raise Refused(f"the head moved to {moved} while merging, so GitHub didn't merge {head}",
+                      "review the new commit before merging it")
+    detail = first_error(out) if out.returncode != 0 else f"the pull request is still {after.get('state')}"
+    raise Unknown(f"GitHub didn't confirm the merge: {detail}")
 
 
 def merge(pr: Key, contract: Key | None, a: argparse.Namespace) -> int:
@@ -757,22 +996,7 @@ def merge(pr: Key, contract: Key | None, a: argparse.Namespace) -> int:
                       "--accepted, --decision and --reason")
 
     print(f"checks: {check_commit(pr, head, base)}")
-    if a.dry_run:
-        print(f"dry run: would merge {head}")
-        return 0
-
-    out = gh("pr", "merge", str(number), "--repo", f"{owner}/{repo}", "--squash", "--match-head-commit", head,
-             timeout=MERGE_TIMEOUT)
-    after = pr_view(owner, repo, number)
-    if after.get("state") == "MERGED":
-        print(f"merged {(after.get('mergeCommit') or {}).get('oid') or '(merge commit not reported)'}")
-        return 0
-    moved = (after.get("headRefOid") or "").lower()
-    if after.get("state") == "OPEN" and moved and moved != head:
-        raise Refused(f"the head moved to {moved} while merging, so GitHub didn't merge {head}",
-                      "review the new commit before merging it")
-    detail = first_error(out) if out.returncode != 0 else f"the pull request is still {after.get('state')}"
-    raise Unknown(f"GitHub didn't confirm the merge: {detail}")
+    return finish(pr, head, a)
 
 
 def main() -> int:
@@ -783,15 +1007,31 @@ def main() -> int:
     p.add_argument("--accepted", help="the commit the owner accepted at the pass limit")
     p.add_argument("--decision", help="the link to the pass-limit report the owner answered")
     p.add_argument("--reason", help="the owner's reason for accepting it")
+    p.add_argument("--quick", action="store_true", help="merge a quick change, which has no issue and no review")
+    p.add_argument("--shown", help="with --quick, the full commit id shown to the owner")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="run every check, post nothing and merge nothing")
     mode.add_argument("--checks-only", action="store_true", help="check only the head's required checks")
     a = p.parse_args()
 
+    if a.shown is not None and not a.quick:
+        p.error("--shown goes with --quick")
+    if a.quick:
+        if a.checks_only:
+            p.error("--quick and --checks-only don't go together")
+        if a.contract is not None:
+            p.error("--quick takes no --contract: a quick change has no issue")
+        if any(x is not None for x in (a.accepted, a.decision, a.reason)):
+            p.error("--quick takes no --accepted, --decision or --reason: a quick change has no review")
+        if a.shown is None:
+            p.error("--quick needs --shown <the full commit id shown to the owner>")
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", a.shown.strip()):
+            p.error(f"--shown needs a full 40-character commit id, not {a.shown.strip()!r}")
+
     try:
         pr = key(*parse_ref(a.pr, None))
         contract = None
-        if not a.checks_only:
+        if not a.checks_only and not a.quick:
             if not a.contract:
                 p.error("--contract is required, unless you pass --checks-only")
             if a.contract.strip().lower() != "none":
@@ -806,7 +1046,7 @@ def main() -> int:
         p.error("--accepted, --decision and --reason go together")
 
     try:
-        return merge(pr, contract, a)
+        return merge_quick(pr, a) if a.quick else merge(pr, contract, a)
     except Refused as e:
         print(f"refused: {e.reason}")
         print(f"next: {e.next_step}")
