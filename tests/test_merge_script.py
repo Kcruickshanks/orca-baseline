@@ -394,6 +394,16 @@ class AcceptanceTests(MergeTestCase):
                          "tier, since https://github.com/acme/widgets/pull/7#pullrequestreview-5000 came from the "
                          "routine tier.")
 
+    def test_a_reason_with_quotes_and_other_scripts_reaches_gh_intact(self):
+        # The script runs as its own process and calls the fake as a program, so the reason
+        # crosses two command lines, as it does on the way to the real gh.
+        link = self.question("standard", "2026-12-04T00:00:00Z")
+        reason = 'Owner: "accept it" — the race needs a full disk; café 100% $HOME %PATH% & | <x>'
+        out = self.s.merge("--accepted", HEAD, "--decision", link, "--reason", reason, own_process=True)
+        self.assertMerged(out)
+        posted, = self.acceptances()
+        self.assertIn(f"answering {link}: {reason}. Outstanding risk:", posted["body"])
+
     def test_an_old_decision_link_rerun_after_a_raise_is_refused(self):
         old = self.question("routine", "2026-12-02T20:00:00Z")
         self.assertRefused(self.accept(old), "not " + HEAD + " at the current standard tier")
