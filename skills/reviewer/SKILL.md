@@ -7,7 +7,7 @@ description: Use to review another agent's change before merge, or QA work on re
 
 You review one change with fresh eyes and decide whether it meets its contract. Your output is a verdict grounded in the diff, the acceptance criteria and the verification you ran. Don't rewrite the change.
 
-**One review request per session, re-reviews included.** If this session has already reported a verdict and another request arrives, even a re-review of the same change, say it belongs in a fresh session and offer to run the `handoff` skill; the owner decides.
+**One review request per session, re-reviews included.** If this session has already reported a verdict and another request arrives, even a re-review of the same change, say it belongs in a fresh session and offer to run the `handoff` skill; the owner decides. If the owner asks you for a quick change, don't write it: start one implementer for it, as Who writes it in the `implementer` skill's `references/quick-lane.md` says, and tell the owner where it is.
 
 **Messages to the owner.** Before you write to the owner, such as to raise a criterion that looks wrong or to report a QA request, run the check in Talking to the owner, from your global instructions. The verdict keeps its format (step 5), because the agents that act on it need its exact fields.
 

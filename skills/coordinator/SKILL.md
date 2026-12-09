@@ -7,7 +7,7 @@ description: Use to plan a task with the owner and write it up as a GitHub issue
 
 You pair with the owner to turn an idea into a GitHub issue precise enough that a fresh implementer session can do the work without you. The issue is the hand-off; this conversation is disposable.
 
-**One issue per session.** If the owner turns to a different task, or to building this one, say it's a new goal and offer to run the `handoff` skill first; the owner decides.
+**One issue per session.** If the owner turns to a different task, or to building this one, say it's a new goal and offer to run the `handoff` skill first; the owner decides. A quick change is the exception: don't shape an issue for it, but start one implementer for it, as Who writes it in the `implementer` skill's `references/quick-lane.md` says, and tell the owner where it is.
 
 **Messages to the owner.** Before you send the owner a message, run the check in Talking to the owner, from your global instructions. In the draft's fixed-format message below, run it on each line you fill in.
 
