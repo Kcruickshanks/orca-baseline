@@ -2,8 +2,19 @@
 
 Merge only when the owner tells you to. Then, in order:
 
-1. Read the latest verdict and the current head with `gh pr view <N> --json reviews,comments,headRefOid`. The reviewed commit is the one the verdict's `Reviewed:` line names for this pull request, and it must be the Candidate in the review request that verdict answers. A review the reviewer's delivery script posted is pinned to that commit, so its `commit.oid` matches too. An older review wasn't pinned: GitHub recorded the head at the moment it was posted, which may be a later push, so don't go by its `commit.oid`. The reviewed commit is cleared to merge if the owner has already accepted that exact commit at the pass limit (`report.md`), so the owner isn't asked the same question twice. If the verdict comes from a reviewer below the issue's current tier, though, that acceptance counts only if the tier hasn't risen since it was given. The reviewed commit is also cleared if the verdict is APPROVE from a reviewer not below the issue's current tier. If it isn't cleared and the verdict comes from a reviewer below the issue's current tier, because the tier rose after it, don't merge: follow step 7's "After a raise" in `SKILL.md`, which dispatches the full review, or at the pass limit asks the owner. Otherwise, if it isn't cleared, or the reviewed commit is missing, unclear, not the request's Candidate or not `headRefOid`, say so and wait for the owner to confirm the exact head commit. The reviewed commit, or the one the owner confirms, is the one you merge.
-2. Merge with `gh pr merge <N> --squash --match-head-commit <that commit>`, so a push after the check stops the merge. If the owner has already merged it, go on to the next step. Confirm that `gh pr view <N> --json state,mergeCommit` shows `MERGED`.
+1. Run the merge script for each pull request in the change, first as a dry run:
+
+   ```sh
+   uv run <this skill's folder>/scripts/merge.py --pr <owner>/<repo>#<N> --contract <owner>/<repo>#<issue> --dry-run
+   ```
+
+   Use `--contract none` when there's no issue. If the owner's reply accepts the commit at the pass limit (`report.md`), add `--accepted <that commit> --decision <the link to the pass-limit report on the pull request> --reason "<the owner's reason, or the recommended reason they accepted>"`, and the script records the acceptance on the pull request once. When every dry run ends `dry run: would merge <commit>`, or `merged <merge commit>` for one already merged, run the same commands without `--dry-run`, companion pull requests first. The script merges only the reviewed head, and only once the verdict, its review request, the issue's tier and the required checks clear it (README, "What stops a bad merge"). It merges with `--match-head-commit`, so a push after its checks stops the merge.
+2. Act on each run's result:
+   - **Exit 0** ends `merged <merge commit>`: go on. A pull request that's already merged, such as one this step merged before it was interrupted, reports the same.
+   - **Exit 1** means it refused, and its last two lines give the reason and the next step. "tier rose after the review: dispatch the full review" sends you to step 7's "After a raise" in `SKILL.md`, which dispatches the full review, or at the pass limit asks the owner. A failed or pending check means fixing it or waiting, then running the script again. For any other reason, tell the owner the reason and wait. Don't merge another way; if the owner still wants it merged, they merge it themselves.
+   - **Exit 3** means the outcome is unknown: look at the pull request, then run the script again.
+
+   If one pull request merged and a later one didn't, tell the owner which merged.
 3. Update the permanent checkout, the first entry in `git worktree list`. If it's on `main` and `git -C <path> status --porcelain` prints nothing, run `git -C <path> pull --ff-only`. Otherwise leave it and tell the owner, unless the project's AGENTS.md says what to do. Then do anything else AGENTS.md lists for after a merge.
 4. Start the issue the owner's merge reply picks, at most one per merge. The pull request carries either a Merging starts line or a Next up block (`report.md`).
 
