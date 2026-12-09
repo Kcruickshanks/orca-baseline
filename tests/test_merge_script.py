@@ -29,6 +29,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 MERGE = ROOT / "skills" / "implementer" / "scripts" / "merge.py"
 FAKE_GH = Path(__file__).resolve().parent / "fake_gh_merge.py"
+# Markdown cases and the HTML GitHub rendered for each, from tests/fixtures/build_merge_html.py.
+HTML = json.loads((Path(__file__).resolve().parent / "fixtures" / "merge-html.json").read_text(encoding="utf-8"))
 
 
 def load(name: str, path: Path):
@@ -95,13 +97,16 @@ class Scenario:
         self.state["issues"][ref] = {"body": body, "user": {"login": author}, "created_at": "2026-12-01T00:00:00Z",
                                      "html_url": f"https://github.com/{ref.replace('#', '/issues/')}"}
 
-    def comment(self, ref: str, body: str, at: str, author: str = LOGIN) -> str:
+    def comment(self, ref: str, body: str, at: str, author: str = LOGIN, html: str | None = None) -> str:
+        """Post a comment; html, when given, is what GitHub rendered for body (the fake renders plain text)."""
         self.state["next_id"] += 1
         n = self.state["next_id"]
         kind = "pull" if ref in self.state["prs"] else "issues"
         url = f"https://github.com/{ref.split('#')[0]}/{kind}/{ref.split('#')[1]}#issuecomment-{n}"
-        self.state["comments"].setdefault(ref, []).append(
-            {"id": n, "user": {"login": author}, "body": body, "created_at": at, "html_url": url})
+        item = {"id": n, "user": {"login": author}, "body": body, "created_at": at, "html_url": url}
+        if html is not None:
+            item["body_html"] = html
+        self.state["comments"].setdefault(ref, []).append(item)
         return url
 
     def request(self, on: str = PR, tier: str = "standard", contract: str = ISSUE_URL, candidate: str = HEAD,
@@ -251,17 +256,31 @@ class VerdictTests(MergeTestCase):
         self.s.comment(ISSUE, "## Review request\n- Contract: x\n- Tier: routine\n", "2026-12-02T11:00:02Z")
         self.assertRefused(self.s.merge(), "tier rose after the review")
 
-    def test_an_owners_raise_that_quotes_a_verdict_still_counts(self):
-        # Pass 1's F4: the comment states the raise, then quotes the routine verdict in a code block and a quote.
-        self.s.state["issues"][ISSUE]["body"] = "## Context\n\n- Tier: routine, because it's small.\n"
-        self.s.state["reviews"][PR] = []
-        self.s.state["comments"][PR] = []
-        self.s.request_url = self.s.request(tier="routine")
-        self.s.verdict(tier="routine")
-        quoted = self.s.state["reviews"][PR][0]["body"]
-        self.s.comment(ISSUE, "Tier: standard (raised from routine), because of this verdict:\n\n```text\n"
-                       + quoted + "\n```\n\n> Tier: routine\n", "2026-12-02T12:00:00Z")
-        self.assertRefused(self.s.merge(), "tier rose after the review")
+    def test_an_owners_raise_that_quotes_the_old_tier_still_counts(self):
+        # Pass 1's F4 and pass 2's: the comment states the raise, then quotes the old tier in a fenced code block
+        # and a quote, an indented code block, a four-backtick fence around a three-backtick example, or a lazy
+        # line that continues a quote. Each comment's HTML is what GitHub rendered (tests/fixtures/merge-html.json).
+        for case in ("raise-quoting-a-fenced-verdict", "raise-quoting-indented-code", "raise-quoting-a-long-fence",
+                     "raise-quoting-a-lazy-quote"):
+            with self.subTest(case=case):
+                self.s.state["issues"][ISSUE]["body"] = "## Context\n\n- Tier: routine, because it's small.\n"
+                self.s.state["reviews"][PR] = []
+                self.s.state["comments"] = {PR: []}
+                self.s.request_url = self.s.request(tier="routine")
+                self.s.verdict(tier="routine")
+                self.s.comment(ISSUE, HTML[case]["markdown"], "2026-12-02T12:00:00Z", html=HTML[case]["html"])
+                self.assertRefused(self.s.merge(), "tier rose after the review")
+
+    def test_the_fake_renderer_alone_would_have_missed_the_quotes(self):
+        # A control for the test above: read as plain lines, each quoted case would lower the tier again.
+        for case in ("raise-quoting-indented-code", "raise-quoting-a-long-fence", "raise-quoting-a-lazy-quote"):
+            with self.subTest(case=case):
+                lines = merge_script.rendered_lines(fake_gh.rendered({"body": HTML[case]["markdown"]}), "x")
+                tiers = [m.group(1) for text, _ in lines if (m := merge_script.ISSUE_TIER.match(text))]
+                self.assertEqual(tiers[-1], "routine")
+                real = merge_script.rendered_lines({"body_html": HTML[case]["html"]}, "x")
+                self.assertEqual([m.group(1) for text, _ in real if (m := merge_script.ISSUE_TIER.match(text))],
+                                 ["standard"])
 
     def test_an_unfilled_verdict_line_doesnt_approve(self):
         # Pass 1's F2: the format's literal "APPROVE | CHANGES REQUESTED", left as written.
@@ -279,8 +298,45 @@ class VerdictTests(MergeTestCase):
         self.s.state["prs"][PR].update(state="OPEN", merge_commit=None)
         self.assertRefused(self.s.merge(contract="none"), "names the contract acme/widgets#5, not none")
         self.s.state["comments"][PR][0]["body"] = self.s.state["comments"][PR][0]["body"].replace(
-            "with its Context", "and acme/widgets#6")
-        self.assertRefused(self.s.merge(), "names more than one issue in its Contract: field")
+            "with its Context", "and https://github.com/acme/widgets/issues/6")
+        self.assertRefused(self.s.merge(), "links more than one issue in its Contract: field")
+
+    def test_a_contract_written_as_a_reference_link_is_read(self):
+        # Pass 2's F5: the link's definition sits below the request; the HTML is what GitHub rendered.
+        self.s.state["comments"][PR] = []
+        self.s.state["reviews"][PR] = []
+        case = HTML["request-with-a-reference-link"]
+        self.s.request_url = self.s.comment(PR, case["markdown"], "2026-12-02T10:00:00Z", html=case["html"])
+        self.s.verdict()
+        self.assertMerged(self.s.merge())
+        self.s.state["prs"][PR].update(state="OPEN", merge_commit=None)
+        self.assertRefused(self.s.merge(contract="none"), "names the contract acme/widgets#5, not none")
+
+    def test_a_contract_links_label_doesnt_count_as_an_issue(self):
+        # Pass 2's F5: a cross-repository link labelled #5 is one issue, the one it points to.
+        self.s.add_issue("acme/other#5", "- Tier: standard, because it's shared.\n")
+        self.s.state["comments"][PR] = []
+        self.s.state["reviews"][PR] = []
+        self.s.request_url = self.s.request(contract="[#5](https://github.com/acme/other/issues/5)")
+        self.s.verdict()
+        self.assertMerged(self.s.merge(contract="acme/other#5"))
+
+    def test_a_no_issue_contract_ignores_the_issues_its_criteria_mention(self):
+        # Pass 2's F9.
+        self.s.state["comments"][PR] = []
+        self.s.state["reviews"][PR] = []
+        self.s.request_url = self.s.request(contract=f"No issue. Match the example output in {ISSUE_URL}.")
+        self.s.verdict()
+        self.assertMerged(self.s.merge(contract="none"))
+        self.s.state["prs"][PR].update(state="OPEN", merge_commit=None)
+        self.assertRefused(self.s.merge(), "names the contract none, not acme/widgets#5")
+
+    def test_a_contract_that_links_no_issue_is_refused(self):
+        self.s.state["comments"][PR] = []
+        self.s.state["reviews"][PR] = []
+        self.s.request_url = self.s.request(contract="issue 5, from the owner")
+        self.s.verdict()
+        self.assertRefused(self.s.merge(contract="none"), "links no issue in its Contract: field")
 
     def test_a_request_on_the_issue_instead_of_a_pull_request_is_refused(self):
         self.s.state["reviews"][PR] = []
@@ -339,7 +395,7 @@ class VerdictTests(MergeTestCase):
         self.assertRefused(self.s.merge(contract="none"), "names the contract acme/widgets#5, not none")
         self.s.state["reviews"][PR] = []
         self.s.state["comments"][PR] = []
-        self.s.request_url = self.s.request(contract="the criteria in the owner's message; Tier: standard")
+        self.s.request_url = self.s.request(contract="No issue. The criteria in the owner's message; Tier: standard")
         self.s.verdict()
         self.assertMerged(self.s.merge(contract="none"))
 
@@ -494,6 +550,14 @@ class AcceptanceTests(MergeTestCase):
         raise_comment["updated_at"] = "2026-12-05T00:00:00Z"
         self.assertRefused(self.accept(link), f"was posted before an edit to {raise_comment['html_url']}")
 
+    def test_a_comment_edited_into_a_copy_still_expires_the_question(self):
+        # Pass 2's F3: the owner lowered the tier after the question, then edited that comment into a verdict copy.
+        link = self.question("standard", "2026-12-04T00:00:00Z")
+        self.s.comment(ISSUE, self.s.state["reviews"][PR][0]["body"], "2026-12-04T06:00:00Z")
+        lowered = self.s.state["comments"][ISSUE][-1]
+        lowered["updated_at"] = "2026-12-05T00:00:00Z"
+        self.assertRefused(self.accept(link), f"was posted before an edit to {lowered['html_url']}")
+
     def test_a_comment_repeating_the_current_tier_doesnt_expire_the_question(self):
         link = self.question("standard", "2026-12-04T00:00:00Z")
         self.s.comment(ISSUE, "Tier: standard, still.", "2026-12-05T00:00:00Z")
@@ -575,10 +639,23 @@ class CheckTests(MergeTestCase):
         self.assertMerged(out)
         self.assertIn("warning: AGENTS.md on main says `Required checks: none`", out.stdout)
 
+    def test_each_documented_spelling_of_the_line_is_read(self):
+        for text in ("Required checks: `ci-result`\n", "- **Required checks:** `ci-result`\n",
+                     "**Required checks**: `ci-result`\n", "__Required checks:__ `ci-result` <!-- the summary job -->\n",
+                     "* Required checks: `lint`, `ci-result` and `lint`\n"):
+            with self.subTest(text=text):
+                self.s.agents("acme/widgets", "main", text)
+                self.ci([("lint", *OK), ("ci-result", *OK)])
+                out = self.s.merge("--checks-only", contract=None)
+                self.assertEqual(out.returncode, 0, out.stdout)
+                self.assertIn("`ci-result` succeeded", out.stdout)
+
     def test_a_line_it_cant_read_exits_3(self):
         for text in ("Required checks: ci-result\n", "Required checks: `ci-result`, then deploy\n",
                      "Required checks: `ci-result`\nRequired checks: none\n", "Required checks:\n",
-                     "Required checks: `none\n", "Required checks: none`\n", "Required checks: `ci-result\n"):
+                     "Required checks: `none\n", "Required checks: none`\n", "Required checks: `ci-result\n",
+                     "Required checks: none*\n", "- **Required checks:* none\n", "Required checks: `ci-result`*\n",
+                     "**Required checks** none\n"):
             with self.subTest(text=text):
                 self.s.agents("acme/widgets", "main", text)
                 out = self.s.merge()

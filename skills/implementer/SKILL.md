@@ -120,7 +120,7 @@ Hand the request to the owner instead only for a major reason:
 - Change: <pull request link, or repo path and branch if uncommitted>
 - Base: <revision, or "empty" for a new repo>   Candidate: <full commit id, or "working tree">
 - Previous candidate: <re-reviews only: the Candidate of the request that the last verdict answered, and that request's Base>
-- Contract: <issue link, or with no issue, the acceptance criteria and the `Tier:` and `Blast radius:` lines, with the tier standard>
+- Contract: <issue link, or with no issue, "No issue." and then the acceptance criteria and the `Tier:` and `Blast radius:` lines, with the tier standard>
 - Tier: <routine | standard: the tier you chose the reviewer for, above>
 - Verification: <commands, and which ones you ran on which host>
 - Self-check: <each changed behavioural assumption with the outcome you observed, and each place that restates or depends on what changed, with what it now does; on a re-review, you may point to the responses in Review history instead of repeating them>

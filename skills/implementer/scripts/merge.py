@@ -15,11 +15,13 @@ It counts only reviews and comments by the account gh is logged in as. In order:
    <commit>` line naming the head, is pinned to that commit, and has `Request:`
    and `Tier:` lines, and unless the review request that `Request:` links names
    this contract, that commit as this pull request's candidate, and the
-   verdict's tier.
+   verdict's tier. The request's Contract field links one issue, or starts with
+   "No issue" for a task without one.
 3. It clears the commit if the verdict is APPROVE at a tier not below the
    contract issue's current one: the issue's latest `Tier:` line, or standard.
-   Lines in code blocks or quotes, and copies of verdicts and review requests,
-   don't count. With `--contract none` the current tier is standard.
+   Lines are read as GitHub renders them, so lines it shows in code blocks or
+   quotes don't count, and neither do copies of verdicts and review requests.
+   With `--contract none` the current tier is standard.
 4. Otherwise it clears the commit only if the owner accepted it at the pass
    limit: `--accepted <commit> --decision <link> --reason <text>`, where the
    link is the pass-limit report the implementer posted on a pull request in
@@ -55,6 +57,7 @@ import subprocess
 import sys
 import urllib.parse
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "reviewer" / "scripts"))
@@ -77,19 +80,19 @@ VERDICT_TIER = re.compile(r"^\ufeff?[*_]*Tier[*_]*[ \t]*:" + TIER_VALUE, re.IGNO
 # A review request's fields: flush left, maybe a list item. Indented lines are notes inside a field.
 REQUEST_FIELD = r"^(?:[-*+][ \t]+)?[*_]*{}[*_]*[ \t]*:[*_ \t]*"
 REQUEST_TIER = re.compile(REQUEST_FIELD.format("Tier") + r"`?(routine|standard)\b", re.IGNORECASE)
-REQUEST_CONTRACT = re.compile(REQUEST_FIELD.format("Contract") + r"(.*)$", re.IGNORECASE)
 REQUEST_CHANGE = re.compile(REQUEST_FIELD.format("Change") + r"(.*)$", re.IGNORECASE)
 CANDIDATE = re.compile(r"(?<![Pp]revious )\bCandidate[*_]*[ \t]*:[*_ \t]*`?([0-9a-fA-F]{40})\b")
-# An issue's tier lines: a line that starts with `Tier:`, maybe in a list or bold, as the skills define. Lines in a
-# code block or a quote are quoted text, not a decision, and a copy of a verdict or review request names the tier
-# its review was launched for, so neither counts.
-ISSUE_TIER = re.compile(r"^[\W_]*Tier[*_ \t]*:" + TIER_VALUE, re.IGNORECASE)
-FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
-QUOTE = re.compile(r"^[ \t]*>")
+# An issue's tier lines: a line that starts with `Tier:`, maybe in a list or bold, as the skills define. They're
+# read from the comment as GitHub renders it, so a line GitHub shows in a code block or a quote is quoted text, not
+# a decision. A copy of a verdict or review request names the tier its review was launched for, so it doesn't count.
+ISSUE_TIER = re.compile(r"^[\W_]*Tier[ \t]*:[ \t]*(routine|standard)\b", re.IGNORECASE)
 COPY_START = re.compile(
-    r"^﻿?[ \t]*(?:[*_]*Verdict[*_]*[ \t]*:|#+[ \t]*Review request\b|Run the reviewer skill\b)", re.IGNORECASE)
-ISSUE_URL = re.compile(r"https?://github\.com/([^/\s)\]>]+)/([^/\s)\]>]+)/issues/(\d+)\b")
-ISSUE_REF = re.compile(r"(?<![\w/.-])([\w.-]+)/([\w.-]+)#(\d+)\b")
+    r"^\ufeff?[ \t]*(?:[*_]*Verdict[*_]*[ \t]*:|#+[ \t]*Review request\b|Run the reviewer skill\b)", re.IGNORECASE)
+# The review request's Contract field, read from the rendered request, so every link is a destination GitHub resolved.
+RENDERED_CONTRACT = re.compile(r"^[-*+]?[ \t]*Contract[ \t]*:[ \t]*(.*)$", re.IGNORECASE)
+NO_ISSUE = re.compile(r"^\W*No issue\b", re.IGNORECASE)
+ISSUE_HREF = re.compile(r"https?://github\.com/([^/\s]+)/([^/\s]+)/issues/(\d+)/?(?:[#?].*)?")
+RENDERED = "Accept: application/vnd.github.full+json"  # adds body_html, the body as GitHub renders it
 COMMENT_PARENT = re.compile(r"https?://github\.com/([^/\s]+)/([^/\s]+)/(pull|issues)/(\d+)#issuecomment-\d+")
 BODY_EDITED = ("query($owner: String!, $name: String!, $number: Int!) "
                "{ repository(owner: $owner, name: $name) { issue(number: $number) { lastEditedAt } } }")
@@ -101,7 +104,11 @@ COMMIT_LINE = re.compile(
 )
 COMMENT_LINK = re.compile(r"https?://github\.com/([^/\s]+)/([^/\s]+)/(?:pull|issues)/(\d+)#issuecomment-(\d+)")
 PR_REF = re.compile(r"https?://github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)|\b([\w.-]+)/([\w.-]+)#(\d+)")
-REQUIRED_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*Required checks[*_]*[ \t]*:(.*)$", re.IGNORECASE)
+# Any line that starts with the field counts as the field; its label's emphasis must then be closed and its value
+# must be `none` or check names in backticks, so a typo stops the merge instead of waiving the checks.
+REQUIRED_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*Required checks\b", re.IGNORECASE)
+REQUIRED_VALUE = re.compile(
+    r"^[ \t]*(?:[-*+][ \t]+)?(?:(\*\*|__|\*|_)Required checks(?:\1:|:\1)|Required checks:)[ \t]*(.*)$", re.IGNORECASE)
 FINDINGS_START = re.compile(r"^\W*Blocking findings\W*", re.IGNORECASE)
 # Any other field of the verdict format ends the blocking findings, in whatever order the reviewer wrote them.
 FINDINGS_END = re.compile(
@@ -152,9 +159,9 @@ def first_error(out: subprocess.CompletedProcess) -> str:
     return lines[0] if lines else f"exit status {out.returncode}"
 
 
-def api(endpoint: str, what: str) -> dict | None:
+def api(endpoint: str, what: str, rendered: bool = False) -> dict | None:
     """One object from the REST API, or None if GitHub says it doesn't exist."""
-    out = gh("api", endpoint)
+    out = gh("api", endpoint, *(["-H", RENDERED] if rendered else []))
     if out.returncode != 0:
         if re.search(r"\bHTTP 404\b", out.stderr):
             return None
@@ -165,9 +172,9 @@ def api(endpoint: str, what: str) -> dict | None:
         raise Unknown(f"couldn't read {what}: gh's reply isn't JSON") from None
 
 
-def api_list(endpoint: str, jq: str, what: str) -> list[dict]:
+def api_list(endpoint: str, jq: str, what: str, rendered: bool = False) -> list[dict]:
     """Every item of a listing, across its pages: gh prints each one as a line of JSON."""
-    out = gh("api", "--paginate", endpoint, "--jq", jq)
+    out = gh("api", "--paginate", endpoint, "--jq", jq, *(["-H", RENDERED] if rendered else []))
     if out.returncode != 0:
         raise Unknown(f"couldn't read {what}: {first_error(out)}")
     items = []
@@ -203,13 +210,69 @@ def author(item: dict) -> str:
     return ((item.get("user") or {}).get("login") or "").lower()
 
 
+class RenderedLines(HTMLParser):
+    """The lines of a body as GitHub renders it, each with its links, leaving out code blocks and quotes."""
+
+    BREAKS = {"br", "p", "li", "ul", "ol", "div", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "td", "th", "hr",
+              "table", "details", "summary", "dd", "dt"}
+    QUOTED = {"pre", "blockquote"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.lines: list[list] = [["", []]]
+        self.quoted = 0
+
+    def newline(self) -> None:
+        if self.lines[-1][0].strip() or self.lines[-1][1]:
+            self.lines.append(["", []])
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag in self.QUOTED:
+            self.newline()
+            self.quoted += 1
+        elif tag in self.BREAKS:
+            self.newline()
+        elif tag == "a" and not self.quoted and (href := dict(attrs).get("href")):
+            self.lines[-1][1].append(href)
+
+    def handle_startendtag(self, tag: str, attrs: list) -> None:
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.QUOTED:
+            self.quoted = max(0, self.quoted - 1)
+            self.newline()
+        elif tag in self.BREAKS:
+            self.newline()
+
+    def handle_data(self, data: str) -> None:
+        if self.quoted:
+            return
+        first, *rest = data.split("\n")
+        self.lines[-1][0] += first
+        for part in rest:
+            self.newline()
+            self.lines[-1][0] += part
+
+
+def rendered_lines(item: dict, what: str) -> list[tuple[str, list[str]]]:
+    """A comment's or issue's own lines, from the body_html GitHub rendered: (text, links) each."""
+    html = item.get("body_html")
+    if html is None:
+        raise Unknown(f"couldn't read {what}: GitHub didn't send its rendered body")
+    parser = RenderedLines()
+    parser.feed(html)
+    parser.close()
+    return [(text.strip(), links) for text, links in parser.lines if text.strip() or links]
+
+
 def comment(link: str, what: str, login: str, change: set[Key]) -> tuple[dict, tuple[str, str]]:
     """The comment a link points to, if the logged-in account wrote it on a pull request in this change."""
     m = COMMENT_LINK.search(link)
     if not m:
         raise Refused(f"{what} isn't a link to a comment: {link.strip() or '(empty)'}")
     owner, repo, _, comment_id = m.groups()
-    found = api(f"repos/{owner}/{repo}/issues/comments/{comment_id}", what)
+    found = api(f"repos/{owner}/{repo}/issues/comments/{comment_id}", what, rendered=True)
     if found is None:
         raise Refused(f"{what}, {m.group(0)}, doesn't exist")
     url = found.get("html_url") or m.group(0)
@@ -272,23 +335,23 @@ def refs(line: str) -> set[Key]:
     return found
 
 
-def request_contract(body: str, home: tuple[str, str]) -> Key | None | str:
-    """The issue the request's Contract field names, None for no issue, "missing" or "ambiguous".
+def request_contract(lines: list[tuple[str, list[str]]]) -> Key | None | str:
+    """The issue the rendered request's Contract field links, None for "No issue", or why it can't tell.
 
-    It finds an issue link anywhere in the field, a Markdown link included, an
-    `<owner>/<repo>#<N>` reference, or a `#<N>` that starts the field.
+    GitHub's rendering resolves every link, Markdown and reference-style links and
+    `#<N>` references alike, to the issue it points at, so the field's issue is
+    the one issue its links point to. A field that starts with "No issue" is a
+    task without one, whatever its criteria mention. Otherwise, a field that
+    links no issue is "unlinked", and one that links two is "ambiguous".
     """
-    for line in body.splitlines():
-        if m := REQUEST_CONTRACT.match(line):
-            value = m.group(1)
-            named = [key(*x.groups()) for x in ISSUE_URL.finditer(value)]
-            named += [key(*x.groups()) for x in ISSUE_REF.finditer(value)]
-            if lead := re.match(r"[\s<\[`*_]*#(\d+)\b", value):
-                named.append(key(*home, lead.group(1)))
-            distinct = {norm(k): k for k in named}
+    for text, links in lines:
+        if m := RENDERED_CONTRACT.match(text):
+            if NO_ISSUE.match(m.group(1)):
+                return None
+            distinct = {norm(k): k for href in links if (h := ISSUE_HREF.fullmatch(href)) for k in [key(*h.groups())]}
             if len(distinct) > 1:
                 return "ambiguous"
-            return next(iter(distinct.values()), None)
+            return next(iter(distinct.values()), "unlinked")
     return "missing"
 
 
@@ -350,14 +413,17 @@ def check_verdict(pr: Key, head: str, contract: Key | None, login: str) -> Verdi
     if not v.tier:
         raise Refused(f"the latest verdict, {v.url}, has no Tier: line")
 
-    body_comment, home = comment(v.request, "the review request the verdict links", login, change_of(pr, v))
+    body_comment, _ = comment(v.request, "the review request the verdict links", login, change_of(pr, v))
     body = body_comment.get("body") or ""
     where = body_comment.get("html_url") or v.request
-    named = request_contract(body, home)
+    named = request_contract(rendered_lines(body_comment, "the review request"))
     if named == "missing":
         raise Refused(f"the review request, {where}, has no Contract: field")
     if named == "ambiguous":
-        raise Refused(f"the review request, {where}, names more than one issue in its Contract: field")
+        raise Refused(f"the review request, {where}, links more than one issue in its Contract: field")
+    if named == "unlinked":
+        raise Refused(f"the review request, {where}, links no issue in its Contract: field, and doesn't start it "
+                      "with \"No issue\"")
     if norm(named) != norm(contract):
         raise Refused(f"the review request, {where}, names the contract {show(named)}, not {show(contract)}")
     candidate = request_candidate(body, pr)
@@ -375,21 +441,6 @@ def check_verdict(pr: Key, head: str, contract: Key | None, login: str) -> Verdi
 
 
 # --- the contract's tier and the owner's acceptance -------------------------------------------
-
-
-def own_lines(body: str) -> list[str]:
-    """The lines a comment states itself: those outside fenced code blocks and quotes."""
-    lines, fence = [], None
-    for line in body.splitlines():
-        if m := FENCE.match(line):
-            if fence is None:
-                fence = m.group(1)[0] * 3
-            elif m.group(1).startswith(fence):
-                fence = None
-            continue
-        if fence is None and not QUOTE.match(line):
-            lines.append(line)
-    return lines
 
 
 def is_copy(body: str) -> bool:
@@ -411,33 +462,36 @@ def current_tier(contract: Key | None, login: str) -> Tier:
     """The contract issue's tier, when it last changed, and where that's recorded.
 
     The tier is the latest `Tier:` line in the issue's body or comments written by
-    the logged-in account, or standard if there's none. Lines in code blocks or
-    quotes don't count, and neither do copies of verdicts and review requests,
-    whose `Tier:` line is a review's launch tier. A line that repeats the tier
-    already in force isn't a change.
+    the logged-in account, or standard if there's none. Lines are read as GitHub
+    renders them, so one it shows in a code block or a quote doesn't count, and
+    neither do copies of verdicts and review requests, whose `Tier:` line is a
+    review's launch tier. A line that repeats the tier already in force isn't a
+    change. Every edited comment by the account is recorded, copies included,
+    since an edit may have removed a `Tier:` line.
     """
     if contract is None:
         return Tier("standard", None, "no contract issue, so standard")
     owner, repo, number = contract
-    issue = api(f"repos/{owner}/{repo}/issues/{number}", f"the contract issue {show(contract)}")
+    issue = api(f"repos/{owner}/{repo}/issues/{number}", f"the contract issue {show(contract)}", rendered=True)
     if issue is None:
         raise Refused(f"the contract issue {show(contract)} doesn't exist")
     comments = api_list(f"repos/{owner}/{repo}/issues/{number}/comments?per_page=100", ".[]",
-                        f"the comments on {show(contract)}")
+                        f"the comments on {show(contract)}", rendered=True)
     t = Tier("standard", issue.get("created_at"), f"{show(contract)} has no Tier: line, so standard")
-    mine = sorted((c for c in comments if author(c) == login.lower() and not is_copy(c.get("body") or "")),
-                  key=lambda c: c.get("created_at") or "")
+    mine = sorted((c for c in comments if author(c) == login.lower()), key=lambda c: c.get("created_at") or "")
+    t.edits = [(c["updated_at"], c.get("html_url") or "a comment") for c in mine
+               if (c.get("updated_at") or "") > (c.get("created_at") or "")]
+    stated = [c for c in mine if not is_copy(c.get("body") or "")]
     if author(issue) == login.lower():
         t.body = contract
-        mine.insert(0, issue)
-    for item in mine:
-        tiers = [m.group(1).lower() for line in own_lines(item.get("body") or "") if (m := ISSUE_TIER.match(line))]
+        stated.insert(0, issue)
+    for item in stated:
+        tiers = [m.group(1).lower() for text, _ in rendered_lines(item, f"the record on {show(contract)}")
+                 if (m := ISSUE_TIER.match(text))]
         if tiers:
             t.where = item.get("html_url") or show(contract)
             if tiers[-1] != t.value:
                 t.value, t.changed = tiers[-1], item.get("created_at")
-        if item is not issue and (item.get("updated_at") or "") > (item.get("created_at") or ""):
-            t.edits.append((item["updated_at"], item.get("html_url") or "a comment"))
     return t
 
 
@@ -540,19 +594,23 @@ def required_checks(owner: str, repo: str, base: str) -> list[str] | None:
     if data.get("encoding") != "base64":
         raise Unknown(f"couldn't read {where}: GitHub sent it as {data.get('encoding')!r}")
     text = base64.b64decode(data.get("content") or "").decode("utf-8", "replace")
-    lines = [m.group(1) for line in text.splitlines() if (m := REQUIRED_LINE.match(line))]
+    lines = [line for line in text.splitlines() if REQUIRED_LINE.match(line)]
     if not lines:
         return None
     if len(lines) > 1:
         raise Unknown(f"{where} has {len(lines)} `Required checks:` lines; it needs exactly one")
-    value = re.sub(r"<!--.*?-->", "", lines[0]).strip().strip("*_").strip()
+    unreadable = Unknown(f"can't read the `Required checks:` line in {where}: {lines[0].strip()!r}. Write "
+                         "`Required checks:` and then check names in backticks, separated by commas, or `none`")
+    m = REQUIRED_VALUE.match(lines[0])
+    if not m:
+        raise unreadable
+    value = re.sub(r"<!--.*?-->", "", m.group(2)).strip()
     if re.fullmatch(r"none|`none`", value, re.IGNORECASE):
         return []
     names = [n.strip() for n in re.findall(r"`([^`]*)`", value)]
     rest = re.sub(r"`[^`]*`", "", value)
-    if not names or not all(names) or re.sub(r"\band\b|[\s,;.]", "", rest):
-        raise Unknown(f"can't read the `Required checks:` line in {where}: {lines[0].strip()!r}. "
-                      "Write check names in backticks, separated by commas, or `none`")
+    if not names or not all(names) or re.sub(r"\band\b|[\s,;]", "", rest):
+        raise unreadable
     return list(dict.fromkeys(names))
 
 

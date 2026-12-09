@@ -1,0 +1,22 @@
+{
+ "raise-quoting-a-fenced-verdict": {
+  "markdown": "Tier: standard (raised from routine), because of this verdict:\n\n```text\nVerdict: APPROVE\nReviewed: acme/widgets#7 at 1a954628a960aaef81d7b2d4521929579f3541e6\nTier: routine\n```\n\n> Tier: routine\n",
+  "html": "<p dir=\"auto\">Tier: standard (raised from routine), because of this verdict:</p>\n<pre lang=\"text\" class=\"notranslate\"><code class=\"notranslate\">Verdict: APPROVE\nReviewed: acme/widgets#7 at 1a954628a960aaef81d7b2d4521929579f3541e6\nTier: routine\n</code></pre>\n<blockquote>\n<p dir=\"auto\">Tier: routine</p>\n</blockquote>"
+ },
+ "raise-quoting-indented-code": {
+  "markdown": "Tier: standard\n\nThe old line was:\n\n    Tier: routine\n",
+  "html": "<p dir=\"auto\">Tier: standard</p>\n<p dir=\"auto\">The old line was:</p>\n<pre class=\"notranslate\"><code class=\"notranslate\">Tier: routine\n</code></pre>"
+ },
+ "raise-quoting-a-long-fence": {
+  "markdown": "Tier: standard\n\n````text\n```\nTier: routine\n```\n````\n",
+  "html": "<p dir=\"auto\">Tier: standard</p>\n<pre lang=\"text\" class=\"notranslate\"><code class=\"notranslate\">```\nTier: routine\n```\n</code></pre>"
+ },
+ "raise-quoting-a-lazy-quote": {
+  "markdown": "Tier: standard\n\n> The old line was:\nTier: routine\n",
+  "html": "<p dir=\"auto\">Tier: standard</p>\n<blockquote>\n<p dir=\"auto\">The old line was:<br>\nTier: routine</p>\n</blockquote>"
+ },
+ "request-with-a-reference-link": {
+  "markdown": "## Review request\n- Change: https://github.com/acme/widgets/pull/7\n- Base: 1405df66cbe219b0bf6355bc3d60361a8376b6b4   Candidate: 1a954628a960aaef81d7b2d4521929579f3541e6\n- Contract: [the merge check issue][contract], with its Context\n- Tier: standard\n- Verification: the tests.\n\n[contract]: https://github.com/acme/widgets/issues/5\n",
+  "html": "<h2 dir=\"auto\">Review request</h2>\n<ul dir=\"auto\">\n<li>Change: <a href=\"https://github.com/acme/widgets/pull/7\">https://github.com/acme/widgets/pull/7</a></li>\n<li>Base: 1405df66cbe219b0bf6355bc3d60361a8376b6b4   Candidate: 1a954628a960aaef81d7b2d4521929579f3541e6</li>\n<li>Contract: <a href=\"https://github.com/acme/widgets/issues/5\">the merge check issue</a>, with its Context</li>\n<li>Tier: standard</li>\n<li>Verification: the tests.</li>\n</ul>"
+ }
+}

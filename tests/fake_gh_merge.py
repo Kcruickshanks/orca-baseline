@@ -24,8 +24,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -34,6 +36,25 @@ from urllib.parse import parse_qs, urlsplit
 def find(mapping: dict, k: str, default=None):
     """GitHub ignores case in owner and repository names, so the fake does too."""
     return next((v for kk, v in mapping.items() if kk.lower() == k.lower()), default)
+
+
+def rendered(item: dict) -> dict:
+    """The item with body_html, as GitHub sends it for the full media type.
+
+    A test can give the real HTML GitHub rendered, from tests/fixtures/merge-html.json.
+    Otherwise this stands in for GitHub's renderer on plain text: one paragraph, a line
+    per <br>, with Markdown links and bare GitHub links made into anchors. It knows
+    nothing of code blocks or quotes, which only the real fixtures cover.
+    """
+    if "body_html" in item:
+        return item
+    lines = []
+    for line in (item.get("body") or "").splitlines():
+        line = html.escape(line, quote=False)
+        line = re.sub(r"\[([^\]]*)\]\((https?://[^)\s]+)\)", r'<a href="\2">\1</a>', line)
+        line = re.sub(r'(?<![">])(https?://github\.com/[^\s<)"]+)', r'<a href="\1">\1</a>', line)
+        lines.append(line)
+    return {**item, "body_html": "<p>" + "<br>\n".join(lines) + "</p>\n"}
 
 
 def fail(message: str) -> int:
@@ -99,6 +120,8 @@ def api_command(state: dict, argv: list[str]) -> int:
             k, _, v = argv[i + 1].partition("=")
             fields[k] = v
             i += 2
+        elif a in ("-H", "--header"):
+            i += 2
         elif a in ("--jq", "-q"):
             jq = argv[i + 1]
             i += 2
@@ -152,16 +175,16 @@ def api_command(state: dict, argv: list[str]) -> int:
         for items in state["comments"].values():
             for item in items:
                 if str(item["id"]) == rest[2]:
-                    print(json.dumps(item))
+                    print(json.dumps(rendered(item)))
                     return 0
         return fail("gh: Not Found (HTTP 404)")
     if rest[0] == "issues" and rest[2:] == ["comments"]:
-        return emit(find(state["comments"], f"{repo}#{rest[1]}", []), lines)
+        return emit([rendered(c) for c in find(state["comments"], f"{repo}#{rest[1]}", [])], lines)
     if rest[0] == "issues" and len(rest) == 2:
         issue = find(state["issues"], f"{repo}#{rest[1]}")
         if issue is None:
             return fail("gh: Not Found (HTTP 404)")
-        print(json.dumps(issue))
+        print(json.dumps(rendered(issue)))
         return 0
     if rest[0] == "contents":
         text = find(state["files"], f"{repo}@{query['ref'][0]}:{'/'.join(rest[1:])}")
