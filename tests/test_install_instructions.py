@@ -147,8 +147,44 @@ class InstructionTests(unittest.TestCase):
         self.assertEqual(problems, 0)
         self.assertEqual(read(self.claude).strip().splitlines()[1], self.import_line())
         self.assertFalse((self.home / ".codex").exists())
+        self.assertFalse((self.home / ".gemini").exists())
         self.assertIn("skipped   codex instructions: not installed on this machine", out)
-        self.assertEqual(installer.instruction_report()[1], [("codex instructions", "not installed on this machine")])
+        self.assertIn("skipped   antigravity instructions: not installed on this machine", out)
+        self.assertEqual(installer.instruction_report()[1], [("codex instructions", "not installed on this machine"),
+                                                              ("antigravity instructions", "not installed on this machine")])
+
+    def test_antigravity_gets_a_copy_in_its_gemini_md(self) -> None:
+        # Antigravity shows an @path line as text rather than loading the file, so it gets the section's text.
+        # Orca copies ~/.gemini/GEMINI.md into the home of each Antigravity chat it starts.
+        gemini = self.home / ".gemini" / "GEMINI.md"
+        rules = "# Antigravity rules\n\nPrefer the CLI.\n"
+        write(gemini, rules)
+        problems, out = self.install()
+        self.assertEqual(problems, 0, out)
+        self.assertIn(f"add       antigravity instructions: {gemini}", out)
+        text = read(gemini)
+        self.assertTrue(text.startswith(rules), text)
+        self.assertIn(SECTION_TEXT.strip(), text)
+        self.assertNotIn(self.import_line(), text)
+        self.assertIn((True, f"antigravity instructions: {gemini} holds the current section"), self.report())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(installer.uninstall_instructions(dry_run=False), 0)
+        self.assertIn(f"remove    antigravity instructions: {gemini}", out.getvalue())
+        self.assertEqual(read(gemini), rules)
+
+    def test_agy_on_path_gets_its_skills_and_section_before_its_first_launch(self) -> None:
+        self.on_path["agy"] = "/usr/local/bin/agy"
+        out = io.StringIO()
+        with (contextlib.redirect_stdout(out), mock.patch.object(installer, "orca_detected", return_value=False),
+              mock.patch.object(installer.sys, "argv", ["install_skills.py"])):
+            result = installer.main()
+        self.assertEqual(result, 0, out.getvalue())
+        for skill in installer.skill_dirs():
+            self.assertTrue(installer.resolves_to(self.home / ".gemini" / "config" / "skills" / skill.name, skill))
+        self.assertIn(SECTION_TEXT.strip(), read(self.home / ".gemini" / "GEMINI.md"))
+        self.assertIn(f"ok        antigravity instructions: {self.home / '.gemini' / 'GEMINI.md'} holds the current section",
+                      out.getvalue())
 
     def test_an_override_and_the_real_codex_home_get_the_section_too(self) -> None:
         other = self.tmp / "codex-home"
@@ -318,15 +354,15 @@ class InstructionTests(unittest.TestCase):
         self.assertIn(self.import_line(), read(self.claude))
 
     def test_registering_a_tool_is_enough_to_install_and_check_it(self) -> None:
-        gemini = self.home / ".gemini" / "GEMINI.md"
-        (self.home / ".gemini").mkdir()
+        rules = self.home / ".newtool" / "RULES.md"
+        (self.home / ".newtool").mkdir()
         tools = installer.instruction_tools()
-        tools["gemini"] = (self.home / ".gemini", "gemini", gemini, "import")
+        tools["newtool"] = (self.home / ".newtool", "newtool", rules, "import")
         with mock.patch.object(installer, "instruction_tools", return_value=tools):
             problems, out = self.install()
             self.assertEqual(problems, 0, out)
-            self.assertIn(self.import_line(), read(gemini))
-            self.assertIn((True, f"gemini instructions: {gemini} loads {self.section}"), self.report())
+            self.assertIn(self.import_line(), read(rules))
+            self.assertIn((True, f"newtool instructions: {rules} loads {self.section}"), self.report())
 
     def test_a_path_with_a_space_is_escaped_for_claude(self) -> None:
         spaced = self.tmp / "my checkout" / "talking-to-the-owner.md"

@@ -18,8 +18,9 @@ It also puts talking-to-the-owner.md, the rules for every message to the
 owner, into each installed tool's global instructions, between two marker
 lines, leaving the rest of the file as it was. Claude Code's ~/.claude/CLAUDE.md
 gets a line that imports the file from this checkout, so `git pull` updates it.
-Codex can't import a file, so its ~/.codex/AGENTS.md gets a copy of the text,
-which the installer refreshes each time it runs.
+Codex and the Antigravity CLI can't import a file that way, so Codex's
+~/.codex/AGENTS.md and Antigravity's ~/.gemini/GEMINI.md get a copy of the
+text, which the installer refreshes each time it runs.
 
 Run it only from the permanent checkout, the clone that stays on main. Links
 made from a git worktree would break, for every agent on the machine, once the
@@ -283,14 +284,17 @@ def instruction_tools() -> dict[str, tuple[Path, str, Path, str]]:
     """Tools whose global instructions get the section: name -> (folder, command, instructions file, how).
 
     `how` is "import" for a tool that loads a file named on an `@path` line, as Claude Code does, and
-    "copy" for one that can't, as Codex can't, which gets the section's text instead. A tool counts as
-    installed when its folder exists or its command is on PATH, so a new machine gets the section
-    before the tool's first launch. To add a tool, add it here.
+    "copy" for one that can't, as Codex and Antigravity can't, which gets the section's text instead.
+    A tool counts as installed when its folder exists or its command is on PATH, so a new machine gets
+    the section before the tool's first launch. To add a tool, add it here.
     """
     home = Path.home()
     tools = {
         "claude": (home / ".claude", "claude", home / ".claude" / "CLAUDE.md", "import"),
         "codex": (codex_home(), "codex", codex_home() / "AGENTS.md", "copy"),
+        # Antigravity also reads ~/.gemini/AGENTS.md and both names under ~/.gemini/config, but Orca copies only
+        # GEMINI.md into the home of each Antigravity chat it starts. It shows an @path line as text.
+        "antigravity": (home / ".gemini", "agy", home / ".gemini" / "GEMINI.md", "copy"),
     }
     # Codex reads AGENTS.override.md instead of AGENTS.md when it has content, so it gets the section too.
     override = codex_override(codex_home())
