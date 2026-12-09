@@ -17,7 +17,9 @@ State lives in the JSON file named by FAKE_GH_STATE, which the tests build:
 - now: the created_at of a comment posted through the fake.
 
 Every call is appended to "log", so tests can see what was posted or merged.
-A listing called with --jq prints one JSON object per line, as gh does.
+A listing called with --jq prints one JSON object per line, as gh does. Issues
+and comments carry body_html only when the call asks for GitHub's full media
+type, with `-H "Accept: application/vnd.github.full+json"`, as GitHub does.
 """
 
 from __future__ import annotations
@@ -38,16 +40,22 @@ def find(mapping: dict, k: str, default=None):
     return next((v for kk, v in mapping.items() if kk.lower() == k.lower()), default)
 
 
+FULL = re.compile(r"accept[ \t]*:[ \t]*application/vnd\.github(?:\.v3)?\.full\+json[ \t]*", re.IGNORECASE)
+
+
 def rendered(item: dict) -> dict:
     """The item with body_html, as GitHub sends it for the full media type.
 
     A test can give the real HTML GitHub rendered, from tests/fixtures/merge-html.json.
+    An empty body renders as null, as GitHub sends it for octocat/Hello-World#11889.
     Otherwise this stands in for GitHub's renderer on plain text: one paragraph, a line
     per <br>, with Markdown links and bare GitHub links made into anchors. It knows
     nothing of code blocks or quotes, which only the real fixtures cover.
     """
     if "body_html" in item:
         return item
+    if item.get("body") is None:
+        return {**item, "body_html": None}
     lines = []
     for line in (item.get("body") or "").splitlines():
         line = html.escape(line, quote=False)
@@ -55,6 +63,11 @@ def rendered(item: dict) -> dict:
         line = re.sub(r'(?<![">])(https?://github\.com/[^\s<)"]+)', r'<a href="\1">\1</a>', line)
         lines.append(line)
     return {**item, "body_html": "<p>" + "<br>\n".join(lines) + "</p>\n"}
+
+
+def media(item: dict, full: bool) -> dict:
+    """The item as GitHub sends it: with body_html for the full media type, and without it otherwise."""
+    return rendered(item) if full else {k: v for k, v in item.items() if k != "body_html"}
 
 
 def fail(message: str) -> int:
@@ -109,7 +122,7 @@ def pr_command(state: dict, argv: list[str]) -> int:
 
 
 def api_command(state: dict, argv: list[str]) -> int:
-    method, endpoint, fields, jq = "GET", None, {}, None
+    method, endpoint, fields, jq, headers = "GET", None, {}, None, []
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -121,6 +134,7 @@ def api_command(state: dict, argv: list[str]) -> int:
             fields[k] = v
             i += 2
         elif a in ("-H", "--header"):
+            headers.append(argv[i + 1])
             i += 2
         elif a in ("--jq", "-q"):
             jq = argv[i + 1]
@@ -148,6 +162,7 @@ def api_command(state: dict, argv: list[str]) -> int:
         return fail(f"fake gh: unsupported endpoint {endpoint}")
     repo, rest = f"{parts[1]}/{parts[2]}", parts[3:]
     lines = jq is not None
+    full = any(FULL.fullmatch(h) for h in headers)
 
     if method == "POST":
         if rest[0] == "issues" and rest[2:] == ["comments"]:
@@ -175,16 +190,16 @@ def api_command(state: dict, argv: list[str]) -> int:
         for items in state["comments"].values():
             for item in items:
                 if str(item["id"]) == rest[2]:
-                    print(json.dumps(rendered(item)))
+                    print(json.dumps(media(item, full)))
                     return 0
         return fail("gh: Not Found (HTTP 404)")
     if rest[0] == "issues" and rest[2:] == ["comments"]:
-        return emit([rendered(c) for c in find(state["comments"], f"{repo}#{rest[1]}", [])], lines)
+        return emit([media(c, full) for c in find(state["comments"], f"{repo}#{rest[1]}", [])], lines)
     if rest[0] == "issues" and len(rest) == 2:
         issue = find(state["issues"], f"{repo}#{rest[1]}")
         if issue is None:
             return fail("gh: Not Found (HTTP 404)")
-        print(json.dumps(rendered(issue)))
+        print(json.dumps(media(issue, full)))
         return 0
     if rest[0] == "contents":
         text = find(state["files"], f"{repo}@{query['ref'][0]}:{'/'.join(rest[1:])}")
