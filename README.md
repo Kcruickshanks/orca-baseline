@@ -52,16 +52,14 @@ After each Orca update, run `orca skills update --all`, so Orca's own `orchestra
 
 ## Set up the backup reviewer
 
-This repo's Roles section names the Antigravity CLI, on Gemini 4 Neon, as the backup reviewer, which takes over a review when the reviewer runs out of usage. It runs on your Google AI Pro plan, with a pay-as-you-go Gemini API key as overflow for when the plan's weekly limit runs out. On each machine:
+This repo's Roles section names the Antigravity CLI, on Gemini 4 Neon, as the backup reviewer, which takes over a review when the reviewer runs out of usage. It runs on your pay-as-you-go Gemini API key, so each backup review is billed to it: about $2 for a re-review at xhigh effort. Keep the key out of every repo. On each machine:
 
 1. Install the CLI. On Windows, run `winget install Google.AntigravityCLI`. On macOS, run `curl -fsSL https://antigravity.google/cli/install.sh | bash`, which puts `agy` in `~/.local/bin`. `agy --version` then prints its version.
-2. Sign in to the plan: run `agy` and choose Google OAuth. Then save the sign-in in Orca's Settings > AI Provider Accounts, under Antigravity, because Orca saves Antigravity accounts only from a sign-in. `orca agent models --agent antigravity` then lists the Neon models instead of saying the account is signed out.
-3. Run `uv run scripts/install_skills.py` from this checkout, so Antigravity gets the skills and `talking-to-the-owner.md`.
+2. Give the CLI the key. Set the `GEMINI_API_KEY` environment variable to it: on Windows under Environment Variables in System Properties, and on macOS with an `export` line in your shell profile, such as `~/.zshrc`. Then set `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json`; without that line the CLI ignores the key and asks you to sign in.
+3. Give Orca the key: paste it for Antigravity in Orca's Settings > AI Provider Accounts. Orca can also read `GEMINI_API_KEY`, but only after a restart, and on macOS it may not read your shell profile at all. `orca agent models --agent antigravity` then lists `gemini-4-neon`.
+4. Run `uv run scripts/install_skills.py` from this checkout, so Antigravity gets the skills and `talking-to-the-owner.md`.
 
-The plan and the key are switched by hand, in two places: Orca, which starts the reviewer workers, and the CLI's own settings, for `agy` sessions you start yourself. Keep the key out of every repo.
-
-- **To use the key**, set the `GEMINI_API_KEY` environment variable to it: on Windows as a user variable, under Environment Variables in System Properties, and on macOS with an `export` line in your shell profile, such as `~/.zshrc`. A program started before you set it, Orca included, sees it only after a restart. Then choose the Gemini API key for Antigravity in Orca's Settings > AI Provider Accounts, and set `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json`.
-- **To go back to the plan**, choose the Google sign-in for Antigravity in Orca's Settings > AI Provider Accounts, and remove `modelProvider` from `settings.json`. Leave `GEMINI_API_KEY` set until then, because the CLI won't start in key mode without it.
+Orca's `worker-start` takes only low, medium or high as a separate effort for Antigravity, so the Roles section gives the backup's xhigh effort in its model name, `gemini-4-neon-xhigh`, the way `agy models` lists it, and the implementer passes no `--effort`.
 
 ## Start a new project
 

@@ -99,7 +99,7 @@ orca orchestration worker-start --agent <reviewer agent id> --model <model> --ef
 
 `<N>` is the pull request number, and each re-review (`references/respond-to-review.md`) raises the pass number in both names. The agent id, model and effort are the ones you chose above, and `orca agent installed` lists the ids. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
 
-If the reviewer stops on a usage limit, or can't start because of one, and the Roles section names a backup reviewer, move the review to the backup without waiting for the owner. If the worker started, stop it with `orca orchestration worker-stop --dispatch <dispatch id>`. Then retry its task on the backup, with the backup's agent id, model and effort from the Roles section:
+If the reviewer stops on a usage limit, or can't start because of one, and the Roles section names a backup reviewer, move the review to the backup without waiting for the owner. If the worker started, stop it with `orca orchestration worker-stop --dispatch <dispatch id>`. Then retry its task on the backup, with the backup's agent id, model and effort from the Roles section, leaving out `--effort` when the Roles section says the model name carries it:
 
 ```sh
 orca orchestration worker-start --task <task id> --retry-of <dispatch id> \
