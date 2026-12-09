@@ -178,6 +178,17 @@ class Scenario:
         self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
         return out
 
+    def gh(self, *args: str) -> list[dict]:
+        """Call the fake once, as the script would, and return the objects it sent back."""
+        self.state_path.write_text(json.dumps(self.state), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"FAKE_GH_STATE": str(self.state_path)}):
+            out = fake_run([sys.executable, str(FAKE_GH), *args])
+        self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        if out.returncode != 0:
+            raise AssertionError(f"fake gh failed: {out.stderr}")
+        sent = json.loads(out.stdout)
+        return sent if isinstance(sent, list) else [sent]
+
     def merges(self) -> list[list[str]]:
         return [c for c in self.state["log"] if c[:2] == ["pr", "merge"]]
 
@@ -281,6 +292,53 @@ class VerdictTests(MergeTestCase):
                 real = merge_script.rendered_lines({"body_html": HTML[case]["html"]}, "x")
                 self.assertEqual([m.group(1) for text, _ in real if (m := merge_script.ISSUE_TIER.match(text))],
                                  ["standard"])
+
+    def test_a_contract_issue_with_a_blank_body_reads_as_standard_and_merges(self):
+        # #70: GitHub sends "body_html": null for an issue whose body is null, as on octocat/Hello-World#11889.
+        self.s.state["issues"][ISSUE]["body"] = None
+        issue, = self.s.gh("api", "repos/acme/widgets/issues/5", "-H", merge_script.RENDERED)
+        self.assertIn("body_html", issue)
+        self.assertIsNone(issue["body_html"])
+        out = self.s.merge()
+        self.assertMerged(out)
+        self.assertIn("contract: acme/widgets#5, standard tier (acme/widgets#5 has no Tier: line, so standard)",
+                      out.stdout)
+        # Standard, not skipped: a routine verdict on the same blank issue is a review below its tier.
+        self.s.state["prs"][PR].update(state="OPEN", merge_commit=None)
+        self.s.state["reviews"][PR] = []
+        self.s.state["comments"][PR] = []
+        self.s.request_url = self.s.request(tier="routine")
+        self.s.verdict(tier="routine")
+        self.assertRefused(self.s.merge(), "tier rose after the review")
+
+    def test_a_body_with_text_but_no_rendered_body_exits_3(self):
+        self.s.state["issues"][ISSUE]["body_html"] = None
+        out = self.s.merge()
+        self.assertEqual(out.returncode, 3, out.stdout)
+        self.assertEqual(out.stdout.splitlines()[-2],
+                         "unknown: couldn't read the record on acme/widgets#5: GitHub didn't send its rendered body")
+        self.assertEqual(self.s.merges(), [])
+
+    def test_the_fake_sends_body_html_only_when_asked(self):
+        # #70: GitHub adds body_html only for the full media type, so a call in merge.py that dropped
+        # rendered=True would get none from the fake too, and fail here rather than only against GitHub.
+        case = HTML["raise-quoting-indented-code"]
+        given = self.s.comment(PR, case["markdown"], "2026-12-02T12:00:00Z", html=case["html"])
+        calls = {
+            "the issue": ["repos/acme/widgets/issues/5"],
+            "a comment": [f"repos/acme/widgets/issues/comments/{given.rsplit('-', 1)[1]}"],
+            "the comments": ["repos/acme/widgets/issues/7/comments?per_page=100"],
+        }
+        for what, call in calls.items():
+            with self.subTest(what=what):
+                plain = self.s.gh("api", *call)
+                self.assertTrue(plain and all(item.get("body") for item in plain), plain)
+                self.assertEqual([item for item in plain if "body_html" in item], [])
+                full = self.s.gh("api", *call, "-H", merge_script.RENDERED)
+                self.assertTrue(all(item.get("body_html") for item in full), full)
+        stored, = [item for item in self.s.gh("api", calls["the comments"][0], "-H", merge_script.RENDERED)
+                   if item["body"] == case["markdown"]]
+        self.assertEqual(stored["body_html"], case["html"])
 
     def test_an_unfilled_verdict_line_doesnt_approve(self):
         # Pass 1's F2: the format's literal "APPROVE | CHANGES REQUESTED", left as written.

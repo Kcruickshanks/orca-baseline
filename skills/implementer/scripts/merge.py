@@ -256,9 +256,14 @@ class RenderedLines(HTMLParser):
 
 
 def rendered_lines(item: dict, what: str) -> list[tuple[str, list[str]]]:
-    """A comment's or issue's own lines, from the body_html GitHub rendered: (text, links) each."""
+    """A comment's or issue's own lines, from the body_html GitHub rendered: (text, links) each.
+
+    GitHub sends no rendered body for an empty one ("body_html": null), which has no lines.
+    """
     html = item.get("body_html")
     if html is None:
+        if not (item.get("body") or "").strip():
+            return []
         raise Unknown(f"couldn't read {what}: GitHub didn't send its rendered body")
     parser = RenderedLines()
     parser.feed(html)
