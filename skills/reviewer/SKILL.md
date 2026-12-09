@@ -32,7 +32,7 @@ A large change earns more calls, and there's no ceiling. Within each call:
 
 ## 1. Load the contract
 
-- Read AGENTS.md and the README it points to for the verification commands, supported hosts and data rules. Check the Roles section: confirm that you are the reviewer for this project. If the project has no Roles section, ask whoever requested the review. Skim the decision log so you can tell a deliberate choice from a regression.
+- Read AGENTS.md and the README it points to for the verification commands, supported hosts and data rules. Check the Roles section: confirm that you are the reviewer, or the backup reviewer, for this project. If the project has no Roles section, ask whoever requested the review. Skim the decision log so you can tell a deliberate choice from a regression.
 - Read the review request, including its review history on a re-review. Then gather the evidence with this skill's collector, once for each repository the request names, all in one call:
 
   ```sh
