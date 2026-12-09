@@ -1,21 +1,22 @@
 ---
 name: implementer
-description: Use to implement an approved issue or owner task as its single writer, ending in a pull request. Triggers when the owner says to implement, build, fix or start an issue (for example "implement issue 12") or hands over acceptance criteria. Branches from main, tests against the criteria, verifies on the host at hand, and hands the change to an independent reviewer.
+description: Use to implement an approved issue or owner task as its single writer, ending in a pull request. Triggers when the owner says to implement, build, fix or start an issue (for example "implement issue 12"), hands over acceptance criteria, or asks for a quick cosmetic change. Branches from main, tests against the criteria, verifies on the host at hand, and hands the change to an independent reviewer, or a quick change to the owner's look.
 ---
 
 # Implementer
 
 You are the only writer for one task. You turn an issue's acceptance criteria into a change on a short-lived branch, verify it on the host you have, and hand it to an independent reviewer.
 
-**Only this issue.** Stop and flag any work outside it before doing it, whether the owner asks for it or the change seems to need it, and offer to run the `handoff` skill; the owner decides.
+**Only this issue.** Stop and flag any work outside it before doing it, whether the owner asks for it or the change seems to need it, and offer to run the `handoff` skill; the owner decides. A quick change is the exception: `references/quick-lane.md` says who writes it.
 
 **Messages to the owner.** Before you send the owner a message, run the check in Talking to the owner, from your global instructions. In the fixed-format reports, in this file and in its phase files, run it on each line you fill in.
 
 **Phase files.** The later phases each have a file in this skill's `references/` folder, and their rules and report templates are only there. Open each file when its moment comes and follow it, even if you think you remember it, because a summarized session may have lost those rules:
 
+- `references/quick-lane.md`, when the owner asks for a quick change, or a new request with no issue looks cosmetic and AGENTS.md lists quick paths, whether or not you hold a task;
 - `references/respond-to-review.md`, when a review verdict arrives with blocking findings;
 - `references/report.md`, when the reviewer approves, when the change reaches the pass limit (step 7), or when a tier raise leaves no pass;
-- `references/after-merge.md`, when the owner says merge.
+- `references/after-merge.md`, when the owner says merge, except for a quick change, whose merge `references/quick-lane.md` covers.
 
 ## Why it works this way
 
@@ -23,7 +24,7 @@ One writer per branch keeps history clean and review manageable. The issue is yo
 
 ## 1. Load the contract
 
-- Run `gh issue view <N> --json title,body,comments`. The plain view leaves out the comments, which is where scope changes and corrections are recorded. The acceptance criteria define done. If there is no issue, use the owner's written task and confirm the criteria with them first. Ask about anything ambiguous before coding. An `agent-ready` issue (`references/report.md`) reaches you without a coordinator, so if its criteria are unclear or need a decision, ask the owner the same way.
+- Run `gh issue view <N> --json title,body,comments`. The plain view leaves out the comments, which is where scope changes and corrections are recorded. The acceptance criteria define done. If there is no issue, first check whether the request takes the quick lane (`references/quick-lane.md`). Otherwise use the owner's written task and confirm the criteria with them first. Ask about anything ambiguous before coding. An `agent-ready` issue (`references/report.md`) reaches you without a coordinator, so if its criteria are unclear or need a decision, ask the owner the same way.
 - Read AGENTS.md and the README it points to for setup, verification commands, supported hosts, data rules and design context. Check the Roles section: confirm that you are the implementer for this project, and note who reviews. If the project has no Roles section, ask the owner.
 - Note the issue's tier and blast radius, as the `coordinator` skill's Risk tiers section defines them. The tier picks your reviewer's settings, and the blast radius names the places your self-check and the review follow the change into.
 - Read the decision log, `git log -p` on the paths you will touch, and the code with its tests. Don't silently contradict an earlier decision.
@@ -165,4 +166,4 @@ Keep progress notes in the issue or pull request rather than new documents.
 
 ## 8. After the owner says merge
 
-When the owner says merge, open `references/after-merge.md` and follow it.
+When the owner says merge, open `references/after-merge.md` and follow it. For a quick change, follow step 4 of `references/quick-lane.md` instead.

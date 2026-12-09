@@ -3,7 +3,12 @@
 State lives in the JSON file named by FAKE_GH_STATE, which the tests build:
 
 - user: the logged-in account, which `gh api user` reports.
-- prs: "<owner>/<repo>#<N>" -> {state, head, base, merge_commit}.
+- prs: "<owner>/<repo>#<N>" -> {state, head, base, merge_commit}, and for quick
+  mode: title, labels (names), closes (issue URLs, as closingIssuesReferences),
+  commits ({sha, message}, served whole by pulls/<N>/commits, up to 250, and cut
+  as GitHub's GraphQL cuts them by `gh pr view --json commits`), files (as
+  pulls/<N>/files lists them), and commit_count and changed_files, which
+  pulls/<N> reports and which default to the lengths of those lists.
 - reviews, comments: "<owner>/<repo>#<N>" -> a list of review or comment objects,
   as the REST API returns them. Comments cover issues and pull requests alike.
 - issues: "<owner>/<repo>#<N>" -> an issue object; its "last_edited_at" is what
@@ -70,6 +75,20 @@ def media(item: dict, full: bool) -> dict:
     return rendered(item) if full else {k: v for k, v in item.items() if k != "body_html"}
 
 
+def graphql_commit(commit: dict) -> dict:
+    """A commit as `gh pr view --json commits` sends it, from GitHub's GraphQL API.
+
+    GitHub cuts a subject line longer than 72 characters after its 69th, ending the
+    headline with an ellipsis and starting the body with one, as PR #80's head
+    commit showed: "...closing keywo…" and "…rds (#66)".
+    """
+    subject, _, body = commit["message"].partition("\n")
+    body = body.lstrip("\n")
+    if len(subject) > 72:
+        subject, body = subject[:69] + "…", "…" + subject[69:] + ("\n\n" + body if body else "")
+    return {"oid": commit["sha"], "messageHeadline": subject, "messageBody": body}
+
+
 def fail(message: str) -> int:
     print(message, file=sys.stderr)
     return 1
@@ -101,6 +120,11 @@ def pr_command(state: dict, argv: list[str]) -> int:
             "baseRefName": pr["base"],
             "mergeCommit": {"oid": pr["merge_commit"]} if pr.get("merge_commit") else None,
             "url": f"https://github.com/{opts['--repo']}/pull/{number}",
+            "title": pr.get("title", ""),
+            "labels": [{"name": n} for n in pr.get("labels", [])],
+            "closingIssuesReferences": [{"url": u, "number": int(u.rsplit("/", 1)[1])} for u in pr.get("closes", [])],
+            "changedFiles": pr.get("changed_files", len(pr.get("files", []))),
+            "commits": [graphql_commit(c) for c in pr.get("commits", [])],
         }
         print(json.dumps({k: view[k] for k in opts["--json"].split(",")}))
         return 0
@@ -186,6 +210,18 @@ def api_command(state: dict, argv: list[str]) -> int:
         return fail("HTTP 503: Service Unavailable")
     if rest[0] == "pulls" and rest[2:] == ["reviews"]:
         return emit(find(state["reviews"], f"{repo}#{rest[1]}", []), lines)
+    if rest[0] == "pulls" and rest[2:] in (["files"], ["commits"], []):
+        pr = find(state["prs"], f"{repo}#{rest[1]}")
+        if pr is None:
+            return fail("gh: Not Found (HTTP 404)")
+        if rest[2:] == ["files"]:
+            return emit(pr.get("files", []), lines)
+        if rest[2:] == ["commits"]:  # GitHub lists at most 250, each with its whole message
+            return emit([{"sha": c["sha"], "commit": {"message": c["message"]}}
+                         for c in pr.get("commits", [])[:250]], lines)
+        print(json.dumps({"commits": pr.get("commit_count", len(pr.get("commits", []))),
+                          "changed_files": pr.get("changed_files", len(pr.get("files", [])))}))
+        return 0
     if rest[:2] == ["issues", "comments"]:
         for items in state["comments"].values():
             for item in items:

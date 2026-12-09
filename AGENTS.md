@@ -21,6 +21,10 @@ The implementer's merge script reads the next line from `main`'s copy of this fi
 
 Required checks: `ci-result`
 
+The implementer's quick lane, which lets a small cosmetic change merge on the owner's look without an issue or a review, never applies here, because a wording change in a skill changes every agent in every project:
+
+Quick paths: none
+
 ## Roles
 
 Each session plays one role for one task. The role skills (`coordinator`, `implementer`, `reviewer`) are this repo's own, linked on each machine by `scripts/install_skills.py` (see the README). They read this file and the README for specifics.
