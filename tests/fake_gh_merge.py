@@ -30,6 +30,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 
+def find(mapping: dict, k: str, default=None):
+    """GitHub ignores case in owner and repository names, so the fake does too."""
+    return next((v for kk, v in mapping.items() if kk.lower() == k.lower()), default)
+
+
 def fail(message: str) -> int:
     print(message, file=sys.stderr)
     return 1
@@ -49,7 +54,7 @@ def pr_command(state: dict, argv: list[str]) -> int:
     opts = {argv[i]: argv[i + 1] for i in range(2, len(argv) - 1) if argv[i].startswith("--") and not argv[i + 1].startswith("--")}
     if "--repo" not in opts:
         return fail("fake gh: every pr command must name its repo")
-    pr = state["prs"].get(f"{opts['--repo']}#{number}")
+    pr = find(state["prs"], f"{opts['--repo']}#{number}")
     if pr is None:
         return fail("GraphQL: Could not resolve to a PullRequest (repository.pullRequest)")
     if sub == "view":
@@ -116,7 +121,7 @@ def api_command(state: dict, argv: list[str]) -> int:
         if rest[0] == "issues" and rest[2:] == ["comments"]:
             state["next_id"] += 1
             target = f"{repo}#{rest[1]}"
-            kind = "pull" if target in state["prs"] else "issues"
+            kind = "pull" if find(state["prs"], target) else "issues"
             item = {
                 "id": state["next_id"],
                 "user": {"login": state["user"]},
@@ -124,6 +129,7 @@ def api_command(state: dict, argv: list[str]) -> int:
                 "created_at": state["now"],
                 "html_url": f"https://github.com/{repo}/{kind}/{rest[1]}#issuecomment-{state['next_id']}",
             }
+            target = next((k for k in state["comments"] if k.lower() == target.lower()), target)
             state["comments"].setdefault(target, []).append(item)
             print(item["html_url"] if jq == ".html_url" else json.dumps(item))
             return 0
@@ -132,7 +138,7 @@ def api_command(state: dict, argv: list[str]) -> int:
     if rest[0] in ("actions", "commits") and state["fail"].get("checks"):
         return fail("HTTP 503: Service Unavailable")
     if rest[0] == "pulls" and rest[2:] == ["reviews"]:
-        return emit(state["reviews"].get(f"{repo}#{rest[1]}", []), lines)
+        return emit(find(state["reviews"], f"{repo}#{rest[1]}", []), lines)
     if rest[:2] == ["issues", "comments"]:
         for items in state["comments"].values():
             for item in items:
@@ -141,15 +147,15 @@ def api_command(state: dict, argv: list[str]) -> int:
                     return 0
         return fail("gh: Not Found (HTTP 404)")
     if rest[0] == "issues" and rest[2:] == ["comments"]:
-        return emit(state["comments"].get(f"{repo}#{rest[1]}", []), lines)
+        return emit(find(state["comments"], f"{repo}#{rest[1]}", []), lines)
     if rest[0] == "issues" and len(rest) == 2:
-        issue = state["issues"].get(f"{repo}#{rest[1]}")
+        issue = find(state["issues"], f"{repo}#{rest[1]}")
         if issue is None:
             return fail("gh: Not Found (HTTP 404)")
         print(json.dumps(issue))
         return 0
     if rest[0] == "contents":
-        text = state["files"].get(f"{repo}@{query['ref'][0]}:{'/'.join(rest[1:])}")
+        text = find(state["files"], f"{repo}@{query['ref'][0]}:{'/'.join(rest[1:])}")
         if text is None:
             return fail("gh: Not Found (HTTP 404)")
         print(json.dumps({"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}))
@@ -157,19 +163,19 @@ def api_command(state: dict, argv: list[str]) -> int:
     if rest == ["actions", "runs"]:
         runs = [
             {k: v for k, v in r.items() if k != "attempts"}
-            for r in state["runs"].get(repo, [])
+            for r in find(state["runs"], repo, [])
             if r["head_sha"] == query["head_sha"][0] and ("event" not in query or r["event"] == query["event"][0])
         ]
         return emit(runs, lines)
     if rest[:2] == ["actions", "runs"] and rest[3:4] == ["attempts"] and rest[5:] == ["jobs"]:
-        for r in state["runs"].get(repo, []):
+        for r in find(state["runs"], repo, []):
             if str(r["id"]) == rest[2]:
                 return emit(r["attempts"].get(rest[4], []), lines)
         return fail("gh: Not Found (HTTP 404)")
     if rest[0] == "commits" and rest[2:] == ["check-runs"]:
-        return emit(state["check_runs"].get(f"{repo}@{rest[1]}", []), lines)
+        return emit(find(state["check_runs"], f"{repo}@{rest[1]}", []), lines)
     if rest[0] == "commits" and rest[2:] == ["status"]:
-        return emit(state["statuses"].get(f"{repo}@{rest[1]}", []), lines)
+        return emit(find(state["statuses"], f"{repo}@{rest[1]}", []), lines)
     return fail(f"fake gh: unsupported endpoint {endpoint}")
 
 

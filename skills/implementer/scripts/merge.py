@@ -110,11 +110,15 @@ class Unknown(Exception):
     pass
 
 
-Key = tuple[str, str, int]  # (owner, repo, number), compared without case
+Key = tuple[str, str, int]  # (owner, repo, number), spelled as written; norm() compares them without case
 
 
 def key(owner: str, repo: str, number: int | str) -> Key:
-    return owner.lower(), repo.lower(), int(number)
+    return owner, repo, int(number)
+
+
+def norm(k: Key | None) -> Key | None:
+    return None if k is None else (k[0].lower(), k[1].lower(), k[2])
 
 
 def show(k: Key | None) -> str:
@@ -223,7 +227,7 @@ def read_verdict(review: dict) -> Verdict:
             value = re.sub(r"[*_`]", "", m.group(1)).strip().upper()
             v.outcome = next((o for o in ("APPROVE", "CHANGES REQUESTED") if value.startswith(o)), value or "(empty)")
         elif m := REVIEWED_LINE.match(line):
-            v.reviewed.setdefault(key(*m.group(1, 2, 3)), set()).add(m.group(4).lower())
+            v.reviewed.setdefault(norm(key(*m.group(1, 2, 3))), set()).add(m.group(4).lower())
         elif (m := REQUEST_LINE.match(line)) and v.request is None:
             v.request = m.group(1).strip()
         elif (m := VERDICT_TIER.match(line)) and v.tier is None:
@@ -247,7 +251,7 @@ def latest_verdict(reviews: list[dict], login: str) -> dict | None:
 def refs(line: str) -> set[Key]:
     found = set()
     for m in PR_REF.finditer(line):
-        found.add(key(*m.group(1, 2, 3)) if m.group(1) else key(*m.group(4, 5, 6)))
+        found.add(norm(key(*m.group(1, 2, 3)) if m.group(1) else key(*m.group(4, 5, 6))))
     return found
 
 
@@ -278,11 +282,11 @@ def request_candidate(body: str, pr: Key) -> str | None:
             change = refs(m.group(1))
         if m := CANDIDATE.search(line):
             candidates.append((m.group(1).lower(), refs(line)))
-    mine = {sha for sha, named in candidates if pr in named}
+    mine = {sha for sha, named in candidates if norm(pr) in named}
     if mine:
         return mine.pop() if len(mine) == 1 else None
     bare = [sha for sha, named in candidates if not named]
-    return bare[0] if len(bare) == 1 and change == {pr} else None
+    return bare[0] if len(bare) == 1 and change == {norm(pr)} else None
 
 
 def request_tier(body: str) -> str | None:
@@ -300,7 +304,7 @@ def check_verdict(pr: Key, head: str, contract: Key | None, login: str) -> Verdi
         raise Refused(f"{show(pr)} has no verdict from {login}")
     v = read_verdict(review)
     print(f"verdict: {v.outcome} at the {v.tier or '(missing)'} tier, {v.url}")
-    reviewed = v.reviewed.get(pr)
+    reviewed = v.reviewed.get(norm(pr))
     if not reviewed:
         raise Refused(f"the latest verdict, {v.url}, has no Reviewed: line for {show(pr)}")
     if len(reviewed) > 1:
@@ -325,7 +329,7 @@ def check_verdict(pr: Key, head: str, contract: Key | None, login: str) -> Verdi
     named = request_contract(body, home)
     if named == "missing":
         raise Refused(f"the review request, {where}, has no Contract: field")
-    if named != contract:
+    if norm(named) != norm(contract):
         raise Refused(f"the review request, {where}, names the contract {show(named)}, not {show(contract)}")
     candidate = request_candidate(body, pr)
     if candidate is None:
@@ -388,7 +392,7 @@ def accept(pr: Key, commit: str, v: Verdict, tier: str, changed: str | None, a: 
     decision, _ = comment(a.decision, "the decision link", login)
     link = decision.get("html_url") or a.decision.strip()
     lines = [m for line in (decision.get("body") or "").splitlines()
-             if (m := COMMIT_LINE.match(line)) and key(*m.group(1, 2, 3)) == pr]
+             if (m := COMMIT_LINE.match(line)) and norm(key(*m.group(1, 2, 3))) == norm(pr)]
     if not lines:
         raise Refused(f"the decision link, {link}, has no Commit: line for {show(pr)}")
     if not any(m.group(4).lower() == commit and m.group(5).lower() == tier for m in lines):

@@ -214,6 +214,12 @@ class VerdictTests(MergeTestCase):
             elif call[:2] != ["api", "user"]:
                 self.assertTrue(any(a.startswith("repos/acme/widgets/") for a in call), call)
 
+    def test_names_match_without_case_and_print_as_written(self):
+        out = self.s.merge("--dry-run", pr="Acme/Widgets#7", contract="ACME/widgets#5")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("pull request: Acme/Widgets#7, open", out.stdout)
+        self.assertIn("contract: ACME/widgets#5, standard tier", out.stdout)
+
     def test_a_head_that_moved_after_the_review_is_refused(self):
         self.s.state["prs"][PR]["head"] = OLD
         self.assertRefused(self.s.merge(), f"reviewed {HEAD}, but the head is {OLD}")
