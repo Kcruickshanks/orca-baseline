@@ -138,7 +138,7 @@ Don't merge until the owner says so. The owner reviews the change once it has pa
 
 When a verdict arrives with blocking findings, open `references/respond-to-review.md` and follow it. When the reviewer approves, or the change still isn't approved after the second re-review (three review passes in all, unless the issue sets a different limit), file the follow-ups, then report to the owner, as `references/report.md` says.
 
-**Raise the tier** when your self-check finds a high-risk area in a routine issue's change, or a reviewer reports the change as routed below its tier. Comment on the issue, so every later launch and review reads the new state:
+**Raise the tier** when your self-check finds a high-risk area in a routine issue's change, or a reviewer reports the change as routed below its tier. Comment on the issue, as plain text rather than in a code block or quote, so every later launch, review and merge reads the new state:
 
 ```text
 Tier: standard (raised from routine), because <high-risk area>.

@@ -6,13 +6,14 @@ State lives in the JSON file named by FAKE_GH_STATE, which the tests build:
 - prs: "<owner>/<repo>#<N>" -> {state, head, base, merge_commit}.
 - reviews, comments: "<owner>/<repo>#<N>" -> a list of review or comment objects,
   as the REST API returns them. Comments cover issues and pull requests alike.
-- issues: "<owner>/<repo>#<N>" -> an issue object.
+- issues: "<owner>/<repo>#<N>" -> an issue object; its "last_edited_at" is what
+  the GraphQL query for the body's last edit returns.
 - files: "<owner>/<repo>@<ref>:<path>" -> the file's text.
 - runs: "<owner>/<repo>" -> workflow runs, each with "attempts": {"<n>": [jobs]}.
 - check_runs, statuses: "<owner>/<repo>@<sha>" -> lists.
 - fail: {"checks": true} makes every runs, check-runs and status call fail;
   {"merge": "lost-reply"} makes the merge land, then fail, and the next
-  `gh pr view` fail too.
+  `gh pr view` fail too; {"user": true} makes `gh api user` fail.
 - now: the created_at of a comment posted through the fake.
 
 Every call is appended to "log", so tests can see what was posted or merged.
@@ -107,7 +108,15 @@ def api_command(state: dict, argv: list[str]) -> int:
             endpoint = endpoint or a
             i += 1
     if endpoint == "user":
+        if state["fail"].get("user"):
+            return fail("HTTP 502: Bad Gateway")
         print(state["user"] if jq == ".login" else json.dumps({"login": state["user"]}))
+        return 0
+    if endpoint == "graphql":
+        issue = find(state["issues"], f"{fields.get('owner')}/{fields.get('name')}#{fields.get('number')}")
+        if issue is None or "lastEditedAt" not in fields.get("query", ""):
+            return fail("fake gh: unsupported GraphQL query")
+        print(json.dumps({"data": {"repository": {"issue": {"lastEditedAt": issue.get("last_edited_at")}}}}))
         return 0
     url = urlsplit(endpoint)
     query = parse_qs(url.query)

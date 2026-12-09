@@ -116,7 +116,7 @@ class Scenario:
                 request: str | None = "default", tier: str | None = "standard", commit: str = HEAD,
                 at: str = "2026-12-02T11:00:00Z", author: str = LOGIN, findings: str = "none") -> None:
         reviewed = reviewed if reviewed is not None else [(on, HEAD)]
-        lines = ["﻿Verdict: " + outcome + "  "]
+        lines = ["\ufeffVerdict: " + outcome + "  "]
         lines += [f"Reviewed: {ref} at {commit_id}  " for ref, commit_id in reviewed]
         if request is not None:
             lines.append(f"Request: {self.request_url if request == 'default' else request}")
@@ -142,7 +142,8 @@ class Scenario:
             "id": run_id or 9000 + len(runs), "name": "CI", "workflow_id": workflow_id, "event": event,
             "head_sha": head_sha, "run_attempt": len(attempts), "created_at": created,
             "status": status or ("completed" if done else "in_progress"),
-            "conclusion": conclusion if status else (("success" if all(c == "success" for _, _, c in last) else "failure") if done else None),
+            "conclusion": conclusion if status else (
+                ("success" if all(c in ("success", "skipped") for _, _, c in last) else "failure") if done else None),
             "attempts": {str(i + 1): [{"name": n, "status": s, "conclusion": c} for n, s, c in jobs]
                          for i, jobs in enumerate(attempts)},
         })
@@ -249,6 +250,52 @@ class VerdictTests(MergeTestCase):
         self.s.comment(ISSUE, self.s.state["reviews"][PR][0]["body"], "2026-12-02T11:00:01Z")
         self.s.comment(ISSUE, "## Review request\n- Contract: x\n- Tier: routine\n", "2026-12-02T11:00:02Z")
         self.assertRefused(self.s.merge(), "tier rose after the review")
+
+    def test_an_owners_raise_that_quotes_a_verdict_still_counts(self):
+        # Pass 1's F4: the comment states the raise, then quotes the routine verdict in a code block and a quote.
+        self.s.state["issues"][ISSUE]["body"] = "## Context\n\n- Tier: routine, because it's small.\n"
+        self.s.state["reviews"][PR] = []
+        self.s.state["comments"][PR] = []
+        self.s.request_url = self.s.request(tier="routine")
+        self.s.verdict(tier="routine")
+        quoted = self.s.state["reviews"][PR][0]["body"]
+        self.s.comment(ISSUE, "Tier: standard (raised from routine), because of this verdict:\n\n```text\n"
+                       + quoted + "\n```\n\n> Tier: routine\n", "2026-12-02T12:00:00Z")
+        self.assertRefused(self.s.merge(), "tier rose after the review")
+
+    def test_an_unfilled_verdict_line_doesnt_approve(self):
+        # Pass 1's F2: the format's literal "APPROVE | CHANGES REQUESTED", left as written.
+        self.s.state["reviews"][PR] = []
+        self.s.verdict(outcome="APPROVE | CHANGES REQUESTED")
+        self.assertRefused(self.s.merge(), "Verdict: line reads APPROVE | CHANGES REQUESTED, not APPROVE or CHANGES")
+
+    def test_a_contract_written_as_a_markdown_link_is_read(self):
+        # Pass 1's F5.
+        self.s.state["comments"][PR] = []
+        self.s.state["reviews"][PR] = []
+        self.s.request_url = self.s.request(contract=f"[the merge check issue]({ISSUE_URL}), with its Context")
+        self.s.verdict()
+        self.assertMerged(self.s.merge())
+        self.s.state["prs"][PR].update(state="OPEN", merge_commit=None)
+        self.assertRefused(self.s.merge(contract="none"), "names the contract acme/widgets#5, not none")
+        self.s.state["comments"][PR][0]["body"] = self.s.state["comments"][PR][0]["body"].replace(
+            "with its Context", "and acme/widgets#6")
+        self.assertRefused(self.s.merge(), "names more than one issue in its Contract: field")
+
+    def test_a_request_on_the_issue_instead_of_a_pull_request_is_refused(self):
+        self.s.state["reviews"][PR] = []
+        on_issue = self.s.request(on=ISSUE)
+        self.s.verdict(request=on_issue)
+        self.assertRefused(self.s.merge(), "isn't on a pull request in this change (acme/widgets#7)")
+
+    def test_an_already_merged_pull_request_is_reported_even_if_the_account_lookup_fails(self):
+        # Pass 1's F8.
+        merged = sha("merge")
+        self.s.add_pr(PR, HEAD, state="MERGED", merge_commit=merged)
+        self.s.state["fail"]["user"] = True
+        out = self.s.merge()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual(out.stdout.splitlines()[-1], f"merged {merged}")
 
     def test_a_tier_the_owner_lowered_after_the_verdict_still_merges(self):
         self.s.comment(ISSUE, "Tier: routine, lowered by the owner.", "2026-12-03T00:00:00Z")
@@ -431,6 +478,32 @@ class AcceptanceTests(MergeTestCase):
         posted, = self.acceptances()
         self.assertIn("Outstanding risk: F3, F4 open in ", posted["body"])
 
+    def test_an_edit_to_the_issue_after_the_question_expires_it(self):
+        # Pass 1's F3: the owner edited the issue to routine and back to standard after the question.
+        link = self.question("standard", "2026-12-04T00:00:00Z")
+        self.s.state["issues"][ISSUE]["last_edited_at"] = "2026-12-05T00:00:00Z"
+        out = self.accept(link)
+        self.assertRefused(out, "was posted before an edit to acme/widgets#5's body, at 2026-12-05T00:00:00Z")
+        self.assertIn("ask the owner again", out.stdout.splitlines()[-1])
+        self.s.state["issues"][ISSUE]["last_edited_at"] = "2026-12-03T12:00:00Z"  # edited before the question
+        self.assertMerged(self.accept(link))
+
+    def test_an_edited_comment_after_the_question_expires_it(self):
+        link = self.question("standard", "2026-12-04T00:00:00Z")
+        raise_comment = self.s.state["comments"][ISSUE][-1]
+        raise_comment["updated_at"] = "2026-12-05T00:00:00Z"
+        self.assertRefused(self.accept(link), f"was posted before an edit to {raise_comment['html_url']}")
+
+    def test_a_comment_repeating_the_current_tier_doesnt_expire_the_question(self):
+        link = self.question("standard", "2026-12-04T00:00:00Z")
+        self.s.comment(ISSUE, "Tier: standard, still.", "2026-12-05T00:00:00Z")
+        self.assertMerged(self.accept(link))
+
+    def test_a_decision_link_on_the_issue_is_refused(self):
+        # Pass 1's F6: a copy of the question on the contract issue isn't the decision on the pull request.
+        on_issue = self.s.comment(ISSUE, f"Commit: {PR} at {HEAD}, standard tier", "2026-12-04T00:00:00Z")
+        self.assertRefused(self.accept(on_issue), "isn't on a pull request in this change (acme/widgets#7)")
+
     def test_an_acceptance_of_another_commit_is_refused(self):
         link = self.question("standard", "2026-12-04T00:00:00Z", commit=OLD)
         self.assertRefused(self.accept(link, commit=OLD), f"--accepted names {OLD}, but the reviewed head is {HEAD}")
@@ -504,7 +577,8 @@ class CheckTests(MergeTestCase):
 
     def test_a_line_it_cant_read_exits_3(self):
         for text in ("Required checks: ci-result\n", "Required checks: `ci-result`, then deploy\n",
-                     "Required checks: `ci-result`\nRequired checks: none\n", "Required checks:\n"):
+                     "Required checks: `ci-result`\nRequired checks: none\n", "Required checks:\n",
+                     "Required checks: `none\n", "Required checks: none`\n", "Required checks: `ci-result\n"):
             with self.subTest(text=text):
                 self.s.agents("acme/widgets", "main", text)
                 out = self.s.merge()
@@ -539,6 +613,15 @@ class CheckTests(MergeTestCase):
                 else:
                     self.s.state[where][f"acme/widgets@{HEAD}"] = [item]
                 self.assertRefused(self.s.merge(), " is ")
+
+    def test_with_no_line_an_unfinished_or_cancelled_run_is_refused_even_if_its_jobs_passed(self):
+        # Pass 1's F1: a run lists a job only once the jobs it waits for have finished.
+        self.s.agents("acme/widgets", "main", "# Verification\n\nRun the tests.\n")
+        for status, conclusion, reason in (("in_progress", None, "the CI run is pending (in_progress)"),
+                                           ("completed", "cancelled", "the CI run is cancelled")):
+            with self.subTest(status=status):
+                self.ci([("changes", *OK), ("linux", *OK)], status=status, conclusion=conclusion)
+                self.assertRefused(self.s.merge(), reason)
 
     def test_with_no_line_and_no_checks_it_refuses(self):
         self.s.agents("acme/widgets", "main", "# Verification\n\nRun the tests.\n")

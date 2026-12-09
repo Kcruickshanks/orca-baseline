@@ -18,18 +18,21 @@ It counts only reviews and comments by the account gh is logged in as. In order:
    verdict's tier.
 3. It clears the commit if the verdict is APPROVE at a tier not below the
    contract issue's current one: the issue's latest `Tier:` line, or standard.
-   With `--contract none` the current tier is standard.
+   Lines in code blocks or quotes, and copies of verdicts and review requests,
+   don't count. With `--contract none` the current tier is standard.
 4. Otherwise it clears the commit only if the owner accepted it at the pass
    limit: `--accepted <commit> --decision <link> --reason <text>`, where the
-   link is the pass-limit report the implementer posted, with a `Commit:` line
-   naming this pull request, that commit and the current tier, posted after the
-   tier's latest change. It posts the acceptance on the pull request once.
+   link is the pass-limit report the implementer posted on a pull request in
+   this change, with a `Commit:` line naming this pull request, that commit and
+   the current tier, posted after the tier's latest change and after any edit
+   to the issue's body or comments. It posts the acceptance once.
 5. It refuses unless the required checks succeeded on the head, in the latest
    pull-request run of each workflow and in that run's latest attempt. It reads
    the one `Required checks:` line in AGENTS.md on the base branch: check names
    in backticks, separated by commas, or `none`, which passes with a warning.
    With no line, every check on the head must have succeeded or been skipped,
-   and a head with no checks is refused. A line it can't read exits 3.
+   every workflow run must have finished successfully, and a head with no
+   checks is refused. A line it can't read exits 3.
 6. It merges with `--match-head-commit <commit>` and confirms the merge.
 
 `--checks-only` runs only step 5, on the head. `--dry-run` runs every step,
@@ -64,23 +67,32 @@ ASK = "ask the owner"
 
 TIER_VALUE = r"[*_ \t]*`?(routine|standard)\b"
 # A verdict's own lines: flush left, maybe bold or after a byte-order mark, never a list item.
-VERDICT_LINE = re.compile(r"^﻿?[*_]*Verdict[*_]*[ \t]*:[*_ \t]*(.*)$", re.IGNORECASE)
+VERDICT_LINE = re.compile(r"^\ufeff?[*_]*Verdict[*_]*[ \t]*:[*_ \t]*(.*)$", re.IGNORECASE)
 REVIEWED_LINE = re.compile(
-    r"^﻿?[*_]*Reviewed[*_]*[ \t]*:[*_ \t]*([\w.-]+)/([\w.-]+)#(\d+)[ \t]+at[ \t]+`?([0-9a-fA-F]{7,40})\b",
+    r"^\ufeff?[*_]*Reviewed[*_]*[ \t]*:[*_ \t]*([\w.-]+)/([\w.-]+)#(\d+)[ \t]+at[ \t]+`?([0-9a-fA-F]{7,40})\b",
     re.IGNORECASE,
 )
-REQUEST_LINE = re.compile(r"^﻿?[*_]*Request[*_]*[ \t]*:(.*)$", re.IGNORECASE)
-VERDICT_TIER = re.compile(r"^﻿?[*_]*Tier[*_]*[ \t]*:" + TIER_VALUE, re.IGNORECASE)
+REQUEST_LINE = re.compile(r"^\ufeff?[*_]*Request[*_]*[ \t]*:(.*)$", re.IGNORECASE)
+VERDICT_TIER = re.compile(r"^\ufeff?[*_]*Tier[*_]*[ \t]*:" + TIER_VALUE, re.IGNORECASE)
 # A review request's fields: flush left, maybe a list item. Indented lines are notes inside a field.
 REQUEST_FIELD = r"^(?:[-*+][ \t]+)?[*_]*{}[*_]*[ \t]*:[*_ \t]*"
 REQUEST_TIER = re.compile(REQUEST_FIELD.format("Tier") + r"`?(routine|standard)\b", re.IGNORECASE)
 REQUEST_CONTRACT = re.compile(REQUEST_FIELD.format("Contract") + r"(.*)$", re.IGNORECASE)
 REQUEST_CHANGE = re.compile(REQUEST_FIELD.format("Change") + r"(.*)$", re.IGNORECASE)
 CANDIDATE = re.compile(r"(?<![Pp]revious )\bCandidate[*_]*[ \t]*:[*_ \t]*`?([0-9a-fA-F]{40})\b")
-# An issue's tier lines: any line that starts with `Tier:`, quoted or in a list, as the skills define.
-# A verdict or review request copied onto the issue names the tier its review was launched for, so it doesn't count.
+# An issue's tier lines: a line that starts with `Tier:`, maybe in a list or bold, as the skills define. Lines in a
+# code block or a quote are quoted text, not a decision, and a copy of a verdict or review request names the tier
+# its review was launched for, so neither counts.
 ISSUE_TIER = re.compile(r"^[\W_]*Tier[*_ \t]*:" + TIER_VALUE, re.IGNORECASE)
-REQUEST_HEADING = re.compile(r"^[ \t]*#+[ \t]*Review request\b", re.IGNORECASE)
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+QUOTE = re.compile(r"^[ \t]*>")
+COPY_START = re.compile(
+    r"^﻿?[ \t]*(?:[*_]*Verdict[*_]*[ \t]*:|#+[ \t]*Review request\b|Run the reviewer skill\b)", re.IGNORECASE)
+ISSUE_URL = re.compile(r"https?://github\.com/([^/\s)\]>]+)/([^/\s)\]>]+)/issues/(\d+)\b")
+ISSUE_REF = re.compile(r"(?<![\w/.-])([\w.-]+)/([\w.-]+)#(\d+)\b")
+COMMENT_PARENT = re.compile(r"https?://github\.com/([^/\s]+)/([^/\s]+)/(pull|issues)/(\d+)#issuecomment-\d+")
+BODY_EDITED = ("query($owner: String!, $name: String!, $number: Int!) "
+               "{ repository(owner: $owner, name: $name) { issue(number: $number) { lastEditedAt } } }")
 # The pass-limit report's line for each pull request: `Commit: <owner>/<repo>#<N> at <commit>, <tier> tier`.
 COMMIT_LINE = re.compile(
     r"^[\W_]*Commit[*_]*[ \t]*:[*_ \t]*([\w.-]+)/([\w.-]+)#(\d+)[ \t]+at[ \t]+`?([0-9a-fA-F]{7,40})`?"
@@ -191,8 +203,8 @@ def author(item: dict) -> str:
     return ((item.get("user") or {}).get("login") or "").lower()
 
 
-def comment(link: str, what: str, login: str) -> tuple[dict, tuple[str, str]]:
-    """The issue or pull request comment a link points to, if the logged-in account wrote it."""
+def comment(link: str, what: str, login: str, change: set[Key]) -> tuple[dict, tuple[str, str]]:
+    """The comment a link points to, if the logged-in account wrote it on a pull request in this change."""
     m = COMMENT_LINK.search(link)
     if not m:
         raise Refused(f"{what} isn't a link to a comment: {link.strip() or '(empty)'}")
@@ -200,8 +212,13 @@ def comment(link: str, what: str, login: str) -> tuple[dict, tuple[str, str]]:
     found = api(f"repos/{owner}/{repo}/issues/comments/{comment_id}", what)
     if found is None:
         raise Refused(f"{what}, {m.group(0)}, doesn't exist")
+    url = found.get("html_url") or m.group(0)
     if author(found) != login.lower():
-        raise Refused(f"{what}, {m.group(0)}, was posted by {author(found) or 'an unknown account'}, not {login}")
+        raise Refused(f"{what}, {url}, was posted by {author(found) or 'an unknown account'}, not {login}")
+    parent = COMMENT_PARENT.match(url)
+    if not parent or parent.group(3) != "pull" or norm(key(*parent.group(1, 2, 4))) not in change:
+        raise Refused(f"{what}, {url}, isn't on a pull request in this change "
+                      f"({', '.join(sorted(show(k) for k in change))})")
     return found, (owner, repo)
 
 
@@ -224,8 +241,8 @@ def read_verdict(review: dict) -> Verdict:
     inside = False
     for line in (review.get("body") or "").splitlines():
         if (m := VERDICT_LINE.match(line)) and v.outcome is None:
-            value = re.sub(r"[*_`]", "", m.group(1)).strip().upper()
-            v.outcome = next((o for o in ("APPROVE", "CHANGES REQUESTED") if value.startswith(o)), value or "(empty)")
+            # Exactly one of the two values, so the format's unfilled "APPROVE | CHANGES REQUESTED" doesn't approve.
+            v.outcome = re.sub(r"[*_`]", "", m.group(1)).strip().rstrip(".").strip().upper() or "(empty)"
         elif m := REVIEWED_LINE.match(line):
             v.reviewed.setdefault(norm(key(*m.group(1, 2, 3))), set()).add(m.group(4).lower())
         elif (m := REQUEST_LINE.match(line)) and v.request is None:
@@ -256,17 +273,22 @@ def refs(line: str) -> set[Key]:
 
 
 def request_contract(body: str, home: tuple[str, str]) -> Key | None | str:
-    """The issue the request's Contract field starts with, None for no issue, or "missing"."""
+    """The issue the request's Contract field names, None for no issue, "missing" or "ambiguous".
+
+    It finds an issue link anywhere in the field, a Markdown link included, an
+    `<owner>/<repo>#<N>` reference, or a `#<N>` that starts the field.
+    """
     for line in body.splitlines():
         if m := REQUEST_CONTRACT.match(line):
-            value = m.group(1).strip().lstrip("<[`").strip()
-            if found := re.match(r"https?://github\.com/([^/\s]+)/([^/\s]+)/issues/(\d+)\b", value):
-                return key(*found.groups())
-            if found := re.match(r"([\w.-]+)/([\w.-]+)#(\d+)\b", value):
-                return key(*found.groups())
-            if found := re.match(r"#(\d+)\b", value):
-                return key(*home, found.group(1))
-            return None
+            value = m.group(1)
+            named = [key(*x.groups()) for x in ISSUE_URL.finditer(value)]
+            named += [key(*x.groups()) for x in ISSUE_REF.finditer(value)]
+            if lead := re.match(r"[\s<\[`*_]*#(\d+)\b", value):
+                named.append(key(*home, lead.group(1)))
+            distinct = {norm(k): k for k in named}
+            if len(distinct) > 1:
+                return "ambiguous"
+            return next(iter(distinct.values()), None)
     return "missing"
 
 
@@ -296,6 +318,11 @@ def request_tier(body: str) -> str | None:
     return None
 
 
+def change_of(pr: Key, v: Verdict) -> set[Key]:
+    """The pull requests in this change: this one and each one the verdict reviewed with it."""
+    return {norm(pr), *v.reviewed}
+
+
 def check_verdict(pr: Key, head: str, contract: Key | None, login: str) -> Verdict:
     owner, repo, number = pr
     reviews = api_list(f"repos/{owner}/{repo}/pulls/{number}/reviews?per_page=100", ".[]", "the reviews")
@@ -323,12 +350,14 @@ def check_verdict(pr: Key, head: str, contract: Key | None, login: str) -> Verdi
     if not v.tier:
         raise Refused(f"the latest verdict, {v.url}, has no Tier: line")
 
-    body_comment, home = comment(v.request, "the review request the verdict links", login)
+    body_comment, home = comment(v.request, "the review request the verdict links", login, change_of(pr, v))
     body = body_comment.get("body") or ""
     where = body_comment.get("html_url") or v.request
     named = request_contract(body, home)
     if named == "missing":
         raise Refused(f"the review request, {where}, has no Contract: field")
+    if named == "ambiguous":
+        raise Refused(f"the review request, {where}, names more than one issue in its Contract: field")
     if norm(named) != norm(contract):
         raise Refused(f"the review request, {where}, names the contract {show(named)}, not {show(contract)}")
     candidate = request_candidate(body, pr)
@@ -348,32 +377,79 @@ def check_verdict(pr: Key, head: str, contract: Key | None, login: str) -> Verdi
 # --- the contract's tier and the owner's acceptance -------------------------------------------
 
 
-def current_tier(contract: Key | None, login: str) -> tuple[str, str | None, str]:
+def own_lines(body: str) -> list[str]:
+    """The lines a comment states itself: those outside fenced code blocks and quotes."""
+    lines, fence = [], None
+    for line in body.splitlines():
+        if m := FENCE.match(line):
+            if fence is None:
+                fence = m.group(1)[0] * 3
+            elif m.group(1).startswith(fence):
+                fence = None
+            continue
+        if fence is None and not QUOTE.match(line):
+            lines.append(line)
+    return lines
+
+
+def is_copy(body: str) -> bool:
+    """Whether a comment is a copy of a verdict or a review request, by its first line."""
+    first = next((line for line in body.splitlines() if line.strip()), "")
+    return bool(COPY_START.match(first))
+
+
+@dataclass
+class Tier:
+    value: str
+    changed: str | None  # when the value last changed, by the comment or body that changed it
+    where: str
+    edits: list[tuple[str, str]] = field(default_factory=list)  # (when, url) of edited comments
+    body: Key | None = None  # the issue whose body counts, if the logged-in account wrote it
+
+
+def current_tier(contract: Key | None, login: str) -> Tier:
     """The contract issue's tier, when it last changed, and where that's recorded.
 
     The tier is the latest `Tier:` line in the issue's body or comments written by
-    the logged-in account, or standard if there's none. Copies of verdicts and
-    review requests are skipped: their `Tier:` line is a review's launch tier.
+    the logged-in account, or standard if there's none. Lines in code blocks or
+    quotes don't count, and neither do copies of verdicts and review requests,
+    whose `Tier:` line is a review's launch tier. A line that repeats the tier
+    already in force isn't a change.
     """
     if contract is None:
-        return "standard", None, "no contract issue, so standard"
+        return Tier("standard", None, "no contract issue, so standard")
     owner, repo, number = contract
     issue = api(f"repos/{owner}/{repo}/issues/{number}", f"the contract issue {show(contract)}")
     if issue is None:
         raise Refused(f"the contract issue {show(contract)} doesn't exist")
     comments = api_list(f"repos/{owner}/{repo}/issues/{number}/comments?per_page=100", ".[]",
                         f"the comments on {show(contract)}")
-    tier, changed, where = "standard", issue.get("created_at"), f"{show(contract)} has no Tier: line, so standard"
-    texts = [issue] if author(issue) == login.lower() else []
-    texts += sorted((c for c in comments if author(c) == login.lower()), key=lambda c: c.get("created_at") or "")
-    for item in texts:
-        lines = (item.get("body") or "").splitlines()
-        if item is not issue and any(VERDICT_LINE.match(line) or REQUEST_HEADING.match(line) for line in lines):
-            continue
-        for line in lines:
-            if m := ISSUE_TIER.match(line):
-                tier, changed, where = m.group(1).lower(), item.get("created_at"), item.get("html_url") or show(contract)
-    return tier, changed, where
+    t = Tier("standard", issue.get("created_at"), f"{show(contract)} has no Tier: line, so standard")
+    mine = sorted((c for c in comments if author(c) == login.lower() and not is_copy(c.get("body") or "")),
+                  key=lambda c: c.get("created_at") or "")
+    if author(issue) == login.lower():
+        t.body = contract
+        mine.insert(0, issue)
+    for item in mine:
+        tiers = [m.group(1).lower() for line in own_lines(item.get("body") or "") if (m := ISSUE_TIER.match(line))]
+        if tiers:
+            t.where = item.get("html_url") or show(contract)
+            if tiers[-1] != t.value:
+                t.value, t.changed = tiers[-1], item.get("created_at")
+        if item is not issue and (item.get("updated_at") or "") > (item.get("created_at") or ""):
+            t.edits.append((item["updated_at"], item.get("html_url") or "a comment"))
+    return t
+
+
+def body_edited_at(issue: Key) -> str | None:
+    """When the issue's body was last edited, which only GitHub's GraphQL API reports."""
+    owner, repo, number = issue
+    out = gh("api", "graphql", "-f", f"query={BODY_EDITED}", "-f", f"owner={owner}", "-f", f"name={repo}",
+             "-F", f"number={number}")
+    try:
+        return json.loads(out.stdout)["data"]["repository"]["issue"]["lastEditedAt"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        raise Unknown(f"couldn't read when {show(issue)}'s body was last edited: {first_error(out)}") from None
 
 
 def outstanding_risk(v: Verdict, tier: str) -> str:
@@ -385,11 +461,12 @@ def outstanding_risk(v: Verdict, tier: str) -> str:
     return "; ".join(parts)
 
 
-def accept(pr: Key, commit: str, v: Verdict, tier: str, changed: str | None, a: argparse.Namespace, login: str) -> None:
+def accept(pr: Key, commit: str, v: Verdict, t: Tier, a: argparse.Namespace, login: str) -> None:
+    tier = t.value
     accepted = a.accepted.strip().lower()
     if accepted != commit:
         raise Refused(f"--accepted names {accepted}, but the reviewed head is {commit}")
-    decision, _ = comment(a.decision, "the decision link", login)
+    decision, _ = comment(a.decision, "the decision link", login, change_of(pr, v))
     link = decision.get("html_url") or a.decision.strip()
     lines = [m for line in (decision.get("body") or "").splitlines()
              if (m := COMMIT_LINE.match(line)) and norm(key(*m.group(1, 2, 3))) == norm(pr)]
@@ -398,8 +475,19 @@ def accept(pr: Key, commit: str, v: Verdict, tier: str, changed: str | None, a: 
     if not any(m.group(4).lower() == commit and m.group(5).lower() == tier for m in lines):
         named = ", ".join(f"{m.group(4).lower()} at the {m.group(5).lower()} tier" for m in lines)
         raise Refused(f"the decision link, {link}, names {named}, not {commit} at the current {tier} tier")
-    if changed and (decision.get("created_at") or "") <= changed:
-        raise Refused(f"the decision link, {link}, was posted before the tier's latest change, at {changed}")
+    asked = decision.get("created_at") or ""
+    if t.changed and asked <= t.changed:
+        raise Refused(f"the decision link, {link}, was posted before the tier's latest change, at {t.changed}",
+                      "post a new pass-limit report naming the current tier, and ask the owner again")
+    # An edit may have changed a Tier: line, and GitHub keeps no record of what it said before, so an edit
+    # after the question counts as a change.
+    edits = list(t.edits)
+    if t.body is not None and (when := body_edited_at(t.body)):
+        edits.append((when, f"{show(t.body)}'s body"))
+    if late := sorted(e for e in edits if e[0] >= asked):
+        raise Refused(f"the decision link, {link}, was posted before an edit to {late[-1][1]}, at {late[-1][0]}, "
+                      "which may have changed the tier",
+                      "post a new pass-limit report naming the current tier, and ask the owner again")
 
     owner, repo, number = pr
     prefix = f"Owner accepted {commit} at the pass limit, at the {tier} tier, answering {link}:"
@@ -458,7 +546,7 @@ def required_checks(owner: str, repo: str, base: str) -> list[str] | None:
     if len(lines) > 1:
         raise Unknown(f"{where} has {len(lines)} `Required checks:` lines; it needs exactly one")
     value = re.sub(r"<!--.*?-->", "", lines[0]).strip().strip("*_").strip()
-    if re.fullmatch(r"`?none`?\.?", value, re.IGNORECASE):
+    if re.fullmatch(r"none|`none`", value, re.IGNORECASE):
         return []
     names = [n.strip() for n in re.findall(r"`([^`]*)`", value)]
     rest = re.sub(r"`[^`]*`", "", value)
@@ -468,8 +556,12 @@ def required_checks(owner: str, repo: str, base: str) -> list[str] | None:
     return list(dict.fromkeys(names))
 
 
-def workflow_checks(owner: str, repo: str, sha: str, pull_request_only: bool) -> tuple[list[Check], bool]:
-    """The jobs in the latest attempt of each workflow's latest run on the commit, and whether a run is unfinished."""
+def workflow_checks(owner: str, repo: str, sha: str, pull_request_only: bool) -> tuple[list[Check], list[Check]]:
+    """The jobs in the latest attempt of each workflow's latest run on the commit, and those runs themselves.
+
+    A run lists a job only once the jobs it waits for have finished, so a run
+    that's still going, or was cancelled, can list only jobs that passed.
+    """
     query = f"repos/{owner}/{repo}/actions/runs?head_sha={sha}&per_page=100"
     if pull_request_only:
         query += "&event=pull_request"
@@ -481,19 +573,17 @@ def workflow_checks(owner: str, repo: str, sha: str, pull_request_only: bool) ->
         if group not in latest or (r.get("created_at") or "", r.get("id") or 0) > (
                 latest[group].get("created_at") or "", latest[group].get("id") or 0):
             latest[group] = r
-    checks, unfinished = [], False
+    checks, whole = [], []
     for r in sorted(latest.values(), key=lambda r: (r.get("created_at") or "", r.get("id") or 0)):
         attempt = r.get("run_attempt") or 1
         where = f"{r.get('name') or 'workflow'} run {r.get('id')}, attempt {attempt}"
-        unfinished |= r.get("status") != "completed"
+        whole.append(Check(f"the {r.get('name') or 'workflow'} run", r.get("status") or "unknown", r.get("conclusion"),
+                           where, job=False))
         jobs = api_list(f"repos/{owner}/{repo}/actions/runs/{r.get('id')}/attempts/{attempt}/jobs?per_page=100",
                         ".jobs[]", f"the jobs of run {r.get('id')}")
-        if not jobs:
-            checks.append(Check(f"{r.get('name') or 'workflow'} (no jobs)", r.get("status") or "unknown",
-                                r.get("conclusion"), where, job=False))
         for j in jobs:
             checks.append(Check(j.get("name") or "(unnamed job)", j.get("status") or "unknown", j.get("conclusion"), where))
-    return checks, unfinished
+    return checks, whole
 
 
 def other_checks(owner: str, repo: str, sha: str) -> list[Check]:
@@ -519,8 +609,8 @@ def check_commit(pr: Key, sha: str, base: str) -> str:
         return "no checks required"
     if names is None:
         print(f"note: AGENTS.md on {base} has no `Required checks:` line, so every check on the head must pass")
-        found, _ = workflow_checks(owner, repo, sha, pull_request_only=False)
-        found += other_checks(owner, repo, sha)
+        jobs, runs = workflow_checks(owner, repo, sha, pull_request_only=False)
+        found = jobs + runs + other_checks(owner, repo, sha)
         if not found:
             raise Refused("this project names no required checks and none ran",
                           "add a `Required checks:` line, which the owner can merge by hand")
@@ -532,7 +622,8 @@ def check_commit(pr: Key, sha: str, base: str) -> str:
                           next_step(any(c.status != "completed" for c in problems), any(c.status == "completed" for c in problems), False, pr))
         return f"every check on {sha[:7]} passed or was skipped ({len(found)} in all)"
 
-    found, unfinished = workflow_checks(owner, repo, sha, pull_request_only=True)
+    found, runs = workflow_checks(owner, repo, sha, pull_request_only=True)
+    unfinished = any(r.status != "completed" for r in runs)
     problems, failed, pending, missing = [], False, False, False
     for name in names:
         matches = [c for c in found if c.job and c.name == name]
@@ -572,25 +663,26 @@ def merge(pr: Key, contract: Key | None, a: argparse.Namespace) -> int:
         sha = (view.get("headRefOid") or "").lower()
         print(f"checks passed: {check_commit(pr, sha, view.get('baseRefName') or 'main')}")
         return 0
-    login = whoami()
     state = view.get("state")
     if state == "MERGED":
         print(f"merged {(view.get('mergeCommit') or {}).get('oid') or '(merge commit not reported)'}")
         return 0
     if state != "OPEN":
         raise Refused(f"{show(pr)} is closed without a merge")
+    login = whoami()
     head, base = (view.get("headRefOid") or "").lower(), view.get("baseRefName") or "main"
     print(f"pull request: {show(pr)}, open, head {head}, base {base}")
 
     v = check_verdict(pr, head, contract, login)
-    tier, changed, where = current_tier(contract, login)
-    print(f"contract: {show(contract)}, {tier} tier ({where})")
+    t = current_tier(contract, login)
+    tier = t.value
+    print(f"contract: {show(contract)}, {tier} tier ({t.where})")
     if v.outcome == "APPROVE" and RANK[v.tier] >= RANK[tier]:
         print(f"cleared: approved at the {v.tier} tier")
         if a.accepted:
             print("note: the verdict clears the commit, so the acceptance isn't recorded")
     elif a.accepted:
-        accept(pr, head, v, tier, changed, a, login)
+        accept(pr, head, v, t, a, login)
         print(f"cleared: the owner accepted {head} at the {tier} tier")
     elif RANK[v.tier] < RANK[tier]:
         raise Refused(f"tier rose after the review: dispatch the full review (the verdict came from the {v.tier} "
