@@ -292,14 +292,16 @@ def entries(folder: Path) -> list[Path]:
 def installer_targets() -> list[Path]:
     """Every path the installer could create or change, as this machine's real environment names them.
 
-    That's each agent folder, each skill's link in it, and each tool's global instructions file. The
+    That's each agent folder, each skill's link in it, each tool's global instructions file, and each
+    skills folder the installer links as a whole. The
     installer removes only links into its own checkout, which here is the throwaway copy.
     """
     skills = [p.name for p in (ROOT / "skills").iterdir() if (p / "SKILL.md").is_file()]
     folders = list(installer.known_folders().values())
     files = [path for (_, _, path, _) in installer.instruction_tools().values()]
     files.append(installer.codex_home() / "AGENTS.override.md")
-    return folders + [folder / name for folder in folders for name in skills] + files
+    links = list(installer.known_folder_links().values())
+    return folders + [folder / name for folder in folders for name in skills] + files + links
 
 
 class SnapshotTests(unittest.TestCase):

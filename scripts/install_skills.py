@@ -7,8 +7,11 @@ Every skill is linked into ~/.agents/skills, the shared folder. Codex, GitHub
 Copilot, OpenCode and Goose read it directly, as do other tools that follow
 that convention. Tools that read only their own folder are listed in SPOKES
 and get a link there too, on machines where they are installed. Orca's Claude
-profiles link their skills folder to ~/.claude/skills. Each link points back
-into this checkout, so `git pull` updates the skills in place.
+profiles link their skills folder to ~/.claude/skills. On Windows, the
+Antigravity CLI skips a linked skill but follows a linked skills folder, so
+FOLDER_LINKS makes its ~/.gemini/antigravity-cli/skills one link to this
+checkout's skills folder. Each link points back into this checkout, so
+`git pull` updates the skills in place.
 
 Windows gets directory junctions, created through the Windows API rather than
 the Command Prompt, so paths are taken literally and neither admin rights nor
@@ -68,6 +71,31 @@ SPOKES: dict[str, tuple[Path, Path]] = {
     "antigravity": (Path(".gemini"), Path(".gemini") / "config" / "skills"),
 }
 
+# Tools that skip a linked skill inside a skills folder but follow a skills folder that is itself a link:
+# name -> (install marker, folder), both relative to the home folder. Each gets one link, from that folder
+# to this checkout's skills folder. On Windows, the Antigravity CLI (1.5.27) skips each junction in its
+# SPOKES folder, but reads ~/.gemini/antigravity-cli/skills when that folder is a junction, and Orca links
+# that folder into the home of each Antigravity chat it starts.
+FOLDER_LINKS: dict[str, tuple[Path, Path]] = {
+    "antigravity": (Path(".gemini"), Path(".gemini") / "antigravity-cli" / "skills"),
+}
+
+
+def folder_links(also: frozenset[str] = frozenset()) -> dict[str, Path]:
+    """The whole-folder link of each FOLDER_LINKS tool installed here, or named in `also`."""
+    home = Path.home()
+    return {
+        name: home / folder
+        for name, (marker, folder) in FOLDER_LINKS.items()
+        if (home / marker).is_dir() or name in also
+    }
+
+
+def known_folder_links() -> dict[str, Path]:
+    """Every whole-folder link this script may have made, installed or not."""
+    home = Path.home()
+    return {name: home / folder for name, (_, folder) in FOLDER_LINKS.items()}
+
 
 def agent_folders(also: frozenset[str] = frozenset()) -> dict[str, Path]:
     """The shared folder plus the folder of each spoke tool installed here, or named in `also`."""
@@ -118,13 +146,23 @@ def resolves_to(path: Path, target: Path) -> bool:
         return False
 
 
-def points_into_repo(link: Path) -> bool:
+def link_target(link: Path) -> Path | None:
+    """Where a link points, as written, or None if it isn't one."""
     try:
         raw = os.readlink(link)
     except OSError:
-        return False
-    target = Path(raw.removeprefix("\\\\?\\"))
-    return os.path.normcase(target.parent) == os.path.normcase(SKILLS)
+        return None
+    return Path(raw.removeprefix("\\\\?\\"))
+
+
+def points_into_repo(link: Path) -> bool:
+    target = link_target(link)
+    return target is not None and os.path.normcase(target.parent) == os.path.normcase(SKILLS)
+
+
+def points_at_skills(link: Path) -> bool:
+    target = link_target(link)
+    return target is not None and os.path.normcase(target) == os.path.normcase(SKILLS)
 
 
 def make_link(link: Path, target: Path) -> None:
@@ -227,7 +265,43 @@ def install(dry_run: bool, force: bool, also: frozenset[str] = frozenset()) -> i
             if not dry_run:
                 folder.mkdir(parents=True, exist_ok=True)
                 make_link(link, skill)
+    for agent, link in folder_links(also).items():
+        problems += link_folder(agent, link, dry_run, force)
     return problems
+
+
+def link_folder(agent: str, link: Path, dry_run: bool, force: bool) -> int:
+    """Make `link` itself a link to this checkout's skills folder. Returns 1 for a conflict, else 0.
+
+    An empty real folder is replaced. A real folder with anything in it never is.
+    """
+    label = f"{agent} skills folder: {link}"
+    if is_link(link):
+        if resolves_to(link, SKILLS):
+            print(f"ok        {label}")
+            return 0
+        if not force:
+            print(f"conflict  {label} links elsewhere; rerun with --force to replace that link")
+            return 1
+        print(f"replace   {label} -> {SKILLS}")
+        if not dry_run:
+            remove_link(link)
+    elif link.is_dir():
+        if any(link.iterdir()):
+            print(f"conflict  {label} is a real folder with files in it; move them aside and rerun")
+            return 1
+        print(f"replace   {label}, an empty folder, -> {SKILLS}")
+        if not dry_run:
+            link.rmdir()
+    elif link.exists():
+        print(f"conflict  {label} is a file; move it aside and rerun")
+        return 1
+    else:
+        print(f"link      {label} -> {SKILLS}")
+    if not dry_run:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        make_link(link, SKILLS)
+    return 0
 
 
 def worktree_warning(checkout: Path | None) -> str:
@@ -255,6 +329,11 @@ def uninstall(dry_run: bool) -> int:
                 print(f"remove    {agent}: {link}")
                 if not dry_run:
                     remove_link(link)
+    for agent, link in known_folder_links().items():
+        if is_link(link) and points_at_skills(link):
+            print(f"remove    {agent} skills folder: {link}")
+            if not dry_run:
+                remove_link(link)
     return uninstall_instructions(dry_run)
 
 
@@ -604,6 +683,8 @@ def check() -> int:
     for name in SPOKES:
         if name not in folders:
             skip(name, "not installed on this machine")
+    for agent, link in folder_links().items():
+        report(resolves_to(link, SKILLS), f"{agent} skills folder: {link}")
 
     # Orca runs Claude Code from a profile folder whose skills folder should reach ~/.claude/skills.
     root = orca_profiles_root()
