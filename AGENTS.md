@@ -17,6 +17,10 @@ Run `uv run --no-project --with PyYAML==6.0.4 python -m unittest discover -s tes
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same commands on each pull request's head commit and each push to `main`. `linux` always runs, with `git diff --check` on pull requests. `windows` runs when the change touches `scripts/`, `tests/`, `skills/*/scripts/` or `.github/workflows/`. `macos` runs when it touches `.github/workflows/`, weekly, and when started with `gh workflow run ci.yml --ref <branch>`. `ci-result` is the one check a merge requires: it fails when an expected job fails, is cancelled or doesn't run. CI doesn't replace the installer protocol above: a change to `install_skills.py` still needs the live installer checks in the permanent checkout, and a `macos` run started on its branch.
 
+The implementer's merge script reads the next line from `main`'s copy of this file, in the format the README's "What stops a bad merge" gives:
+
+Required checks: `ci-result`
+
 ## Roles
 
 Each session plays one role for one task. The role skills (`coordinator`, `implementer`, `reviewer`) are this repo's own, linked on each machine by `scripts/install_skills.py` (see the README). They read this file and the README for specifics.

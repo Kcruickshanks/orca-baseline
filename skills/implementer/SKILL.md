@@ -70,14 +70,26 @@ Then move the workspace to review: `orca worktree set --worktree <id> --workspac
 
 ## 6. Dispatch the review
 
-Before every dispatch, the first review and each re-review (`references/respond-to-review.md`), run a self-check and record it in the request's Self-check field. On a re-review, it covers what the fixes add or alter.
+Before every dispatch, the first review and each re-review (`references/respond-to-review.md`), take these three steps.
+
+**Wait for the checks.** Run this for each pull request in the change:
+
+```sh
+uv run <this skill's folder>/scripts/merge.py --pr <owner>/<repo>#<N> --checks-only
+```
+
+It applies the merge's check rule (`references/after-merge.md`) to the head, so a reviewer is never paid to read a commit that has to change anyway. Exit 0 means the checks passed; a project with `Required checks: none` passes with a warning. If it refuses because a check is still running, wait with `gh pr checks <N> --repo <owner>/<repo> --watch` and run it again. If a check failed, fix it, push, and start these steps again. Exit 3 means it couldn't read the checks: run it again, and if it keeps failing, tell the owner the error.
+
+**Run a self-check** and record it in the request's Self-check field. On a re-review, it covers what the fixes add or alter.
 
 - **Observable outcomes.** For each behavioural assumption the change adds or alters, show one observable outcome, not only that a command ran. For example: an argument recorder for how a shell passes quoting or non-ASCII text, a disposable target for what a command does when its object is already gone, or the installed handler with a fake for a partial failure. Name the shell and its version wherever they change the outcome.
 - **Restatements.** Check each consumer, sibling rule and template that restates or depends on what changed, and say what each one now does. Give the places and what they do, not the searches you ran.
 - **Tier.** Read the issue's latest `Tier:` line, since the owner may have changed it. On a routine issue, compare the change as it stands with the high-risk areas and the blast radius rule in the `coordinator` skill's Risk tiers section. If it touches a high-risk area or reaches outside the repo, raise the tier (step 7) before you dispatch.
 - **Gaps.** Anything you couldn't confirm goes under Known gaps. For a host you can't reach, step 4 applies: give the exact check still needed there.
 
-Fill in this request and post it on the pull request. Then start the reviewer that the Roles section names as a supervised Orca worker in a workspace of its own, and give it only the request. It reads everything else itself, which keeps the review independent. Save the request to a file, under a first line that reads `Run the reviewer skill on this review request.`, and run:
+**Choose the reviewer once.** From the issue's latest `Tier:` line, after any raise, choose the reviewer's agent id, model and effort as the Roles section says. Use that one choice for the request's `Tier:` field and for the launch command below, so the verdict names the tier its reviewer actually ran on, even if the owner changes the tier during the review.
+
+Fill in this request and post it on the pull request with `gh pr comment <N> --repo <owner>/<repo> --body-file <request.md>`, which prints the comment's link. Then start the reviewer that the Roles section names as a supervised Orca worker in a workspace of its own, and give it only the request. It reads everything else itself, which keeps the review independent. Save the request to a file, under a first line that reads `Run the reviewer skill on this review request, posted at <the comment's link>.`, so its verdict can name the request it answers, and run:
 
 ```sh
 orca orchestration worker-start --agent <reviewer agent id> --model <model> --effort <effort> \
@@ -85,7 +97,7 @@ orca orchestration worker-start --agent <reviewer agent id> --model <model> --ef
   --spec-file <review-request.md>
 ```
 
-`<N>` is the pull request number, and each re-review (`references/respond-to-review.md`) raises the pass number in both names. The agent id, model and effort are the reviewer's for this issue's current tier, chosen as the Roles section says, and `orca agent installed` lists the ids. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
+`<N>` is the pull request number, and each re-review (`references/respond-to-review.md`) raises the pass number in both names. The agent id, model and effort are the ones you chose above, and `orca agent installed` lists the ids. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
 
 If the reviewer stops on a usage limit, or can't start because of one, tell the owner in this shape, with the reset time when the agent reports one, and wait for the reset:
 
@@ -106,9 +118,10 @@ Hand the request to the owner instead only for a major reason:
 ```markdown
 ## Review request
 - Change: <pull request link, or repo path and branch if uncommitted>
-- Base: <revision, or "empty" for a new repo>   Candidate: <revision, or "working tree">
+- Base: <revision, or "empty" for a new repo>   Candidate: <full commit id, or "working tree">
 - Previous candidate: <re-reviews only: the Candidate of the request that the last verdict answered, and that request's Base>
-- Contract: <issue link, or with no issue, the acceptance criteria and the `Tier:` and `Blast radius:` lines, with the tier standard>
+- Contract: <issue link, or with no issue, "No issue." and then the acceptance criteria and the `Tier:` and `Blast radius:` lines, with the tier standard>
+- Tier: <routine | standard: the tier you chose the reviewer for, above>
 - Verification: <commands, and which ones you ran on which host>
 - Self-check: <each changed behavioural assumption with the outcome you observed, and each place that restates or depends on what changed, with what it now does; on a re-review, you may point to the responses in Review history instead of repeating them>
 - Known gaps: <checks still needed on other hosts, anything the self-check couldn't confirm, anything deliberately left out>
@@ -117,13 +130,15 @@ Hand the request to the owner instead only for a major reason:
 - Review history: <"first review", or "re-review N of M", or "full review after a tier raise, pass N of M", with a link to the previous verdict, and each earlier blocking finding, by the reviewer's ID (F1, F2 …), with your triage line (`references/respond-to-review.md`) and your response: how you fixed it, or the evidence for leaving it. Give each fix since the last pass its regression example: the failing condition, and the result you observed at the new candidate, from a focused test if one exists, otherwise a one-off probe. Also give your response to each non-blocking suggestion that changed files>
 ```
 
+With more than one pull request, write `Change: <n> pull requests.` and give each its own line under it, with its link, Base and Candidate: `- <pull request link>. Base: <revision>   Candidate: <full commit id>`. The merge script reads each pull request's candidate from the line that links it. Post the request on one pull request, and on each of the others a comment that links it.
+
 Don't merge until the owner says so. The owner reviews the change once it has passed review and decides the merge; step 8 (`references/after-merge.md`) covers what to do when told to merge.
 
 ## 7. Respond to the review
 
 When a verdict arrives with blocking findings, open `references/respond-to-review.md` and follow it. When the reviewer approves, or the change still isn't approved after the second re-review (three review passes in all, unless the issue sets a different limit), file the follow-ups, then report to the owner, as `references/report.md` says.
 
-**Raise the tier** when your self-check finds a high-risk area in a routine issue's change, or a reviewer reports the change as routed below its tier. Comment on the issue, so every later launch and review reads the new state:
+**Raise the tier** when your self-check finds a high-risk area in a routine issue's change, or a reviewer reports the change as routed below its tier. Comment on the issue, as plain text rather than in a code block or quote, so every later launch, review and merge reads the new state:
 
 ```text
 Tier: standard (raised from routine), because <high-risk area>.

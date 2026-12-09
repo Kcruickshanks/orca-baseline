@@ -114,6 +114,8 @@ Use this format:
 ```text
 Verdict: APPROVE | CHANGES REQUESTED
 Reviewed: <owner>/<repo>#<N> at <full commit id>   (one line per pull request: the candidate you reviewed)
+Request: <the link to the review request this verdict answers>
+Tier: <routine | standard: the request's Tier: field>
 Summary: <one sentence: the main reason for the verdict>
 Host: <where you ran checks>
 Checked: one line per criterion, with the evidence
@@ -124,7 +126,7 @@ Checks still needed: exact commands for hosts you couldn't use
 New issues for the owner: re-reviews only; unrelated defects noticed for the first time
 ```
 
-On a re-review, fill in Checked as the Re-reviews section says instead of one line per criterion. Each `Reviewed:` line names the same commit you pin that pull request's review to below, so the merge can check it against the head.
+On a re-review, fill in Checked as the Re-reviews section says instead of one line per criterion. Each `Reviewed:` line names the same commit you pin that pull request's review to below, so the merge can check it against the head. Copy `Request:` from the link on your request's first line, and `Tier:` from the request's `Tier:` field: the tier you were launched for, even if the issue's latest `Tier:` line has changed since. The implementer's merge script follows the link, checks that the request names this contract, each pull request's reviewed commit and this tier, and compares the tier with the issue's current one. If the request has no link or no `Tier:` field, leave that line out; the merge script then refuses the verdict and sends the decision to the owner.
 
 Keep it short. Give each finding once, with its evidence and links, and don't restate the request or narrate what you did.
 

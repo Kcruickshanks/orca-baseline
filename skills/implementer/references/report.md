@@ -56,11 +56,12 @@ Post the Merging starts line or the Next up block on the pull request too, where
 
 An item of a tracking issue that isn't filed yet is listed, and named in the replies, as `#<tracking issue> item <k>`, such as "merge, start #18 item 4". Give each entry one reason. It runs without the owner if its criteria are approved, which the coordinator records under Context when it files the issue; otherwise it needs the owner to scope it with a coordinator. If nothing is left to list, the block reads `Next up: none`, and the last line reads `Reply "merge".`
 
-At the pass limit, stop and send the same report, with these two lines in place of its first two:
+At the pass limit, stop and send the same report, with these lines in place of its first two:
 
 ```text
 PR #<N> isn't approved after <3> passes.
+Commit: <owner>/<repo>#<N> at <full commit id>, <routine | standard> tier   (one line per pull request in the change)
 Your calls: 1. Accept it as is, move the open findings to a follow-up issue, or change the criteria? Recommended: <option>, because <reason>.
 ```
 
-Number any other judgment calls after that one, and post the Merging starts line or the Next up block on the pull request too. Either way, the owner decides any follow-ups at merge time.
+Each `Commit:` line names the pull request's head, which is the commit the owner would accept, and the issue's current tier. Number any other judgment calls after that one. Post the whole report on the pull request before you send it, and send the owner its link: if the owner accepts, the merge script cites that comment as the decision and checks that it names the exact commit at the current tier (`after-merge.md`). Either way, the owner decides any follow-ups at merge time.
