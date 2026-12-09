@@ -11,6 +11,12 @@ This repo is the owner's shared agent setup: the role skills and `handoff` in `s
 - Codex gets a copy of `talking-to-the-owner.md` rather than an import, so a change to it reaches Codex only when the installer runs. After merging one, the permanent checkout pulls and runs the installer, as after an installer change.
 - Keep one writer per change and use a short-lived branch. A pull request that adds a Markdown file names it and says why an existing file can't hold it.
 
+## Verification
+
+Run `uv run --no-project --with PyYAML==6.0.4 python -m unittest discover -s tests -v` from the repo root. Besides the script tests, it runs the checks reviews used to repeat by hand: each skill's frontmatter parses and its `name` matches its folder, no description contains ` #`, no file under `skills/` names an agent tool or model, and `talking-to-the-owner.md` stays at or under 600 words. It also runs the installer smoke run, which installs a copy of the checkout into a throwaway home and then runs `--check`, so it works from a worktree and changes no real links. In a fresh clone, first run `git fetch origin +refs/pull/29/head:refs/remotes/origin/pull/29`, or the PR #29 replay test skips. On a pull request, also run `git diff --check origin/main...HEAD`.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the same commands on each pull request's head commit and each push to `main`. `linux` always runs, with `git diff --check` on pull requests. `windows` runs when the change touches `scripts/`, `tests/`, `skills/*/scripts/` or `.github/workflows/`. `macos` runs when it touches `.github/workflows/`, weekly, and when started with `gh workflow run ci.yml --ref <branch>`. `ci-result` is the one check a merge requires: it fails when an expected job fails, is cancelled or doesn't run. CI doesn't replace the installer protocol above: a change to `install_skills.py` still needs the live installer checks in the permanent checkout, and a `macos` run started on its branch.
+
 ## Roles
 
 Each session plays one role for one task. The role skills (`coordinator`, `implementer`, `reviewer`) are this repo's own, linked on each machine by `scripts/install_skills.py` (see the README). They read this file and the README for specifics.

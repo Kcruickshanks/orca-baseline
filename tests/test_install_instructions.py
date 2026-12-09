@@ -1,6 +1,6 @@
 """Tests for how scripts/install_skills.py puts the Talking to the owner section into each tool's global instructions.
 
-    uv run --no-project python -m unittest discover -s tests -v
+    uv run --no-project --with PyYAML==6.0.4 python -m unittest discover -s tests -v
 
 Each test gives the installer a throwaway home folder, so nothing outside it changes.
 """
