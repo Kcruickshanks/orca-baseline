@@ -99,14 +99,23 @@ orca orchestration worker-start --agent <reviewer agent id> --model <model> --ef
 
 `<N>` is the pull request number, and each re-review (`references/respond-to-review.md`) raises the pass number in both names. The agent id, model and effort are the ones you chose above, and `orca agent installed` lists the ids. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
 
-If the reviewer stops on a usage limit, or can't start because of one, tell the owner in this shape, with the reset time when the agent reports one, and wait for the reset:
+If the reviewer stops on a usage limit, or can't start because of one, and the Roles section names a backup reviewer, move the review to the backup without waiting for the owner. If the worker started, stop it with `orca orchestration worker-stop --dispatch <dispatch id>`. Then retry its task on the backup, with the backup's agent id, model and effort from the Roles section, leaving out `--effort` when the Roles section says the model name carries it:
+
+```sh
+orca orchestration worker-start --task <task id> --retry-of <dispatch id> \
+  --agent <backup agent id> --model <model> --effort <effort>
+```
+
+The start receipt gave you the task and dispatch ids. The retry runs in the stalled worker's workspace with the same request, so it reviews the current candidate as that request asks, its verdict names the same request and tier, and the pass keeps its number. Tell the owner in one line, `The review of PR #<N> moved to the backup reviewer, because <agent> hit its usage limit. Nothing from you.`, then end your turn and handle the backup's report like any other.
+
+If the Roles section names no backup reviewer, or the backup also stops on a usage limit, tell the owner in this shape, with the reset time when the agent reports one, and wait for the reset:
 
 ```text
 The review of PR #<N> is paused: <agent> hit its usage limit. It resets <time, or "at a time it didn't give">.
 Say "resume" after the reset. I won't switch to another agent.
 ```
 
-If it can't start for another reason, tell the owner the error and wait. Either way, never substitute another agent or model.
+If it can't start for another reason, tell the owner the error and wait. Either way, never substitute an agent or model the Roles section doesn't name.
 
 Hand the request to the owner instead only for a major reason:
 

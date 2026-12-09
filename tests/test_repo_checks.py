@@ -36,8 +36,8 @@ except ImportError:  # SkillChecks fails with the command to run instead, and th
 ROOT = Path(__file__).resolve().parent.parent
 TEST_COMMAND = "uv run --no-project --with PyYAML==6.0.4 python -m unittest discover -s tests -v"
 
-# The names the review's search covered: rg -n -i "claude|codex|gemini|opus|sonnet|gpt" skills
-TOOL_OR_MODEL = re.compile(r"claude|codex|gemini|opus|sonnet|gpt", re.IGNORECASE)
+# The names the review's search covered, plus the backup reviewer's: rg -n -i "claude|codex|gemini|antigravity|opus|sonnet|neon|gpt" skills
+TOOL_OR_MODEL = re.compile(r"claude|codex|gemini|antigravity|opus|sonnet|neon|gpt", re.IGNORECASE)
 WORD_LIMIT = 600
 
 
@@ -239,7 +239,7 @@ class CheckerTests(unittest.TestCase):
         ])
 
     def test_each_tool_and_model_name_is_caught_in_any_case(self) -> None:
-        for word in ("Claude", "CODEX", "gemini", "Opus", "sonnet", "GPT-6"):
+        for word in ("Claude", "CODEX", "gemini", "Antigravity", "Opus", "sonnet", "NEON", "GPT-6"):
             with self.subTest(word=word):
                 self.assertTrue(TOOL_OR_MODEL.search(f"Run it on {word}."))
 
@@ -292,14 +292,16 @@ def entries(folder: Path) -> list[Path]:
 def installer_targets() -> list[Path]:
     """Every path the installer could create or change, as this machine's real environment names them.
 
-    That's each agent folder, each skill's link in it, and each tool's global instructions file. The
+    That's each agent folder, each skill's link in it, each tool's global instructions file, and each
+    skills folder the installer links as a whole. The
     installer removes only links into its own checkout, which here is the throwaway copy.
     """
     skills = [p.name for p in (ROOT / "skills").iterdir() if (p / "SKILL.md").is_file()]
     folders = list(installer.known_folders().values())
     files = [path for (_, _, path, _) in installer.instruction_tools().values()]
     files.append(installer.codex_home() / "AGENTS.override.md")
-    return folders + [folder / name for folder in folders for name in skills] + files
+    links = list(installer.known_folder_links().values())
+    return folders + [folder / name for folder in folders for name in skills] + files + links
 
 
 class SnapshotTests(unittest.TestCase):
@@ -408,6 +410,7 @@ class InstallerSmokeRun(unittest.TestCase):
                      "skipped   antigravity: not installed on this machine",
                      "skipped   claude instructions: not installed on this machine",
                      "skipped   codex instructions: not installed on this machine",
+                     "skipped   antigravity instructions: not installed on this machine",
                      "skipped   codex catalog: codex is not on PATH"):
             self.assertIn(line, installed.stdout)
             self.assertIn(line, checked.stdout)
