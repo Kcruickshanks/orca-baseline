@@ -843,6 +843,8 @@ def changed(path: str, status: str = "modified", previous: str | None = None) ->
     return {"filename": path, "status": status, **({"previous_filename": previous} if previous else {})}
 
 
+# 84 characters, with "fixes" across the 69th, where GitHub's GraphQL API cuts a long subject line.
+LONG_SUBJECT = "Make the page heading bigger so it matches the logo's new size and fixes #5 for good"
 QUICK_AGENTS = ("# Project specifics\n\n- **Required checks:** `ci-result`\n"
                 "- **Quick paths:** `src/styles/**`, `public/images/*.png` <!-- cosmetic only -->\n")
 
@@ -861,7 +863,7 @@ class QuickTests(MergeTestCase):
         self.s.agents("acme/widgets", "main", QUICK_AGENTS)
         self.s.state["prs"][PR].update(
             labels=["quick"], title="Make the heading bigger", files=[changed("src/styles/heading.css")],
-            commits=[{"oid": HEAD, "messageHeadline": "Make the heading bigger", "messageBody": ""}])
+            commits=[{"sha": HEAD, "message": "Make the heading bigger"}])
 
     def quick(self, *args: str, shown: str = HEAD, **kw) -> subprocess.CompletedProcess:
         return self.s.merge("--quick", "--shown", shown, *args, contract=None, **kw)
@@ -993,9 +995,12 @@ class QuickTests(MergeTestCase):
         cases = {
             "title": ("title", "Make the heading bigger, fixes acme/widgets#5",
                       "the title says \"fixes acme/widgets#5\""),
-            "headline": ("messageHeadline", "Closes #5", f"commit {HEAD[:7]}'s message says \"Closes #5\""),
-            "body": ("messageBody", "Done.\n\nResolved: https://github.com/acme/widgets/issues/5",
+            "subject": ("message", "Closes #5", f"commit {HEAD[:7]}'s message says \"Closes #5\""),
+            "body": ("message", "Make the heading bigger\n\nResolved: https://github.com/acme/widgets/issues/5",
                      "says \"Resolved: https://github.com/acme/widgets/issues/5\""),
+            # Pass 1's F1: GitHub's GraphQL cuts this 84-character subject after "fi", so only the whole
+            # message, from the REST API, shows the keyword.
+            "long subject": ("message", LONG_SUBJECT, "message says \"fixes #5\""),
         }
         for case, (where, text, reason) in cases.items():
             with self.subTest(case=case):
@@ -1010,6 +1015,24 @@ class QuickTests(MergeTestCase):
             self.setUp()
             self.s.state["prs"][PR]["title"] = "Fix the heading's #3 spacing token, close to the logo"
             self.assertMerged(self.quick())
+
+    def test_the_fake_cuts_a_long_subject_where_github_does(self):
+        # A control for the long-subject case above: through `gh pr view --json commits`, the keyword is split.
+        message = LONG_SUBJECT
+        self.assertGreater(len(message), 72)
+        self.s.state["prs"][PR]["commits"] = [{"sha": HEAD, "message": message}]
+        view, = self.s.gh("pr", "view", "7", "--repo", "acme/widgets", "--json", "commits")
+        commit, = view["commits"]
+        self.assertEqual(commit["messageHeadline"], message[:69] + "…")
+        self.assertTrue(commit["messageBody"].startswith("…" + message[69:]))
+        joined = f"{commit['messageHeadline']}\n{commit['messageBody']}"
+        self.assertIsNone(merge_script.CLOSING.search(joined))
+        self.assertIsNotNone(merge_script.CLOSING.search(message))
+
+    def test_more_commits_than_github_lists_is_refused(self):
+        # GitHub lists at most 250 of a pull request's commits; a keyword in one it left out couldn't be read.
+        self.s.state["prs"][PR]["commits"] = [{"sha": sha(f"c{i}"), "message": f"Step {i}"} for i in range(251)]
+        self.assertRefused(self.quick(), "GitHub listed 250 of the 251 commits in acme/widgets#7")
 
     def test_a_pull_request_without_the_quick_label_is_refused(self):
         self.s.state["prs"][PR]["labels"] = ["design"]

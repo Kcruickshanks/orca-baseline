@@ -60,20 +60,24 @@ If the owner asks for a change instead, make it and show the new commit the same
 
 When the owner says merge:
 
-1. Check the high-risk paths again: compare the files that `gh pr diff <N> --repo <owner>/<repo> --name-only` lists with the high-risk paths in the Roles section of AGENTS.md on `main`. If one matches, leave the lane (step 5).
-2. Run the merge script with the commit your message showed, first as a dry run, then without `--dry-run`:
+1. Run the merge script's dry run with the commit your message showed:
 
    ```sh
    uv run <this skill's folder>/scripts/merge.py --pr <owner>/<repo>#<N> --quick --shown <the commit you showed> --dry-run
    ```
 
-   - **Exit 0** ends `merged <merge commit>`, or `dry run: would merge <commit>` for the dry run.
+2. Check the high-risk paths again: compare every path on the dry run's `file:` lines, both sides of a rename included, with the high-risk paths in the Roles section of AGENTS.md on `main`. If one matches, leave the lane (step 5). Read the paths there rather than from `gh pr diff --name-only`, which leaves out the old path of a rename.
+3. Run the same command without `--dry-run`.
+
+   Act on each run's result:
+
+   - **Exit 0** ends `dry run: would merge <commit>` for the dry run, and `merged <merge commit>` for the merge.
    - **Exit 1** means it refused, and its last two lines give the reason and the next step. A head that isn't the commit you showed means showing the owner the new head (step 3) and waiting for their word again. A refusal for a path, the label or an issue means leaving the lane (step 5).
    - **Exit 3** means the outcome is unknown: look at the pull request, then run it again.
-3. Take steps 3, 5 and 7 of `after-merge.md`: update the permanent checkout, mark the workspace done, and leave it in place. A quick merge starts no other work, because its message named none. Report `Merged PR #<N> as <sha>. Nothing from you.`
+4. Once it has merged, take steps 3, 5 and 7 of `after-merge.md`: update the permanent checkout, mark the workspace done, and leave it in place. A quick merge starts no other work, because its message named none. Report `Merged PR #<N> as <sha>. Nothing from you.`
 
 ## 5. Leave the lane
 
 Stop before doing more if the change grows past the quick paths or the rules in When it applies, if the merge script refuses it for a path, the label or an issue, or if the owner says "full". If the pull request exists, remove its label with `gh pr edit <N> --repo <owner>/<repo> --remove-label quick`, and add the reason to its body, such as `Left the quick lane: remembering the choice stores data.`
 
-Then go on as a task with no issue, from step 1 of `SKILL.md`. The owner's request is the contract, so tell the owner why the change left the lane in the message that confirms its criteria. The tier is standard, and you dispatch the reviewer as for any change, with `No issue.` in the review request's Contract field and `--contract none` at the merge. The branch keeps its name.
+Then go on from step 1 of `SKILL.md`. If an issue covers the work, such as one the merge script found the pull request closes, work from that issue as usual, and tell the owner why the change left the lane. Otherwise go on as a task with no issue: the owner's request is the contract, so tell the owner why the change left the lane in the message that confirms its criteria. The tier is standard, and you dispatch the reviewer as for any change, with `No issue.` in the review request's Contract field and `--contract none` at the merge. Either way, the branch keeps its name.

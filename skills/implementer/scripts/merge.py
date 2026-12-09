@@ -47,8 +47,8 @@ after step 1 it refuses unless all of these hold:
 
 - the head is the full commit given as --shown, the one shown to the owner;
 - the pull request has the `quick` label and closes no issue: GitHub links none
-  to it, and neither its title nor a commit message, which a squash merge puts
-  on main, holds a closing keyword such as `Fixes #5`;
+  to it, and neither its title nor a whole commit message, which a squash merge
+  puts on main, holds a closing keyword such as `Fixes #5`;
 - AGENTS.md on the base branch has one `Quick paths:` line, with glob patterns
   in backticks, separated by commas. `none`, no line, or a line it can't read
   refuses. A pattern matches a whole path from the repo root: `*` and `?` stay
@@ -883,31 +883,42 @@ def check_quick_files(pr: Key, patterns: list[str], changed: int) -> None:
 
 
 def check_quick_pr(pr: Key) -> int:
-    """Refuse unless the pull request is labelled quick and closes no issue; return how many files it changes."""
+    """Refuse unless the pull request is labelled quick and closes no issue; return how many files it changes.
+
+    Commit messages come from the REST API, which sends each whole. The GraphQL
+    API behind `gh pr view --json commits` cuts a long subject line in two with
+    an ellipsis, which would split a closing keyword, and stops at 100 commits.
+    """
     owner, repo, number = pr
-    out = gh("pr", "view", str(number), "--repo", f"{owner}/{repo}", "--json",
-             "labels,closingIssuesReferences,title,commits,changedFiles")
+    out = gh("pr", "view", str(number), "--repo", f"{owner}/{repo}", "--json", "labels,closingIssuesReferences,title")
     if out.returncode != 0:
-        raise Unknown(f"couldn't read {show(pr)}'s labels, issues and commits: {first_error(out)}")
+        raise Unknown(f"couldn't read {show(pr)}'s labels and issues: {first_error(out)}")
     try:
         view = json.loads(out.stdout)
     except json.JSONDecodeError:
-        raise Unknown(f"couldn't read {show(pr)}'s labels, issues and commits: gh's reply isn't JSON") from None
+        raise Unknown(f"couldn't read {show(pr)}'s labels and issues: gh's reply isn't JSON") from None
     if QUICK_LABEL not in {(lbl.get("name") or "").lower() for lbl in view.get("labels") or []}:
         raise Refused(f"{show(pr)} isn't labelled `{QUICK_LABEL}`",
                       f"label it `{QUICK_LABEL}` if it took the quick lane and run this again, or {LEAVE}")
     if closes := view.get("closingIssuesReferences") or []:
         named = ", ".join(i.get("url") or f"#{i.get('number')}" for i in closes)
-        raise Refused(f"{show(pr)} closes {named}, and a quick change closes no issue", LEAVE)
+        raise Refused(f"{show(pr)} closes {named}, and a quick change closes no issue",
+                      f"work from that issue, or if it isn't this change's, unlink it; otherwise {LEAVE}")
+    counts = api(f"repos/{owner}/{repo}/pulls/{number}", f"{show(pr)}'s commit and file counts")
+    if counts is None:
+        raise Unknown(f"couldn't read {show(pr)}'s commit and file counts: GitHub says it doesn't exist")
+    commits = api_list(f"repos/{owner}/{repo}/pulls/{number}/commits?per_page=100", ".[]", "the pull request's commits")
+    if len(commits) != int(counts.get("commits") or 0):
+        raise Refused(f"GitHub listed {len(commits)} of the {counts.get('commits')} commits in {show(pr)}, so the "
+                      "rest can't be checked for a closing keyword", ASK)
     texts = [("the title", view.get("title") or "")]
-    for c in view.get("commits") or []:
-        message = f"{c.get('messageHeadline') or ''}\n{c.get('messageBody') or ''}"
-        texts.append((f"commit {(c.get('oid') or '')[:7]}'s message", message))
+    texts += [(f"commit {(c.get('sha') or '')[:7]}'s message", (c.get("commit") or {}).get("message") or "")
+              for c in commits]
     for where, text in texts:
         if m := CLOSING.search(text):
             raise Refused(f"{where} says \"{m.group(0)}\", which closes that issue once a squash merge puts it on "
                           "main, and a quick change closes no issue", f"reword it if no issue is meant, or {LEAVE}")
-    return int(view.get("changedFiles") or 0)
+    return int(counts.get("changed_files") or 0)
 
 
 def merge_quick(pr: Key, a: argparse.Namespace) -> int:
@@ -932,13 +943,13 @@ def merge_quick(pr: Key, a: argparse.Namespace) -> int:
     print(f"quick paths: {', '.join(f'`{p}`' for p in patterns)} ({agents.where})")
     check_quick_files(pr, patterns, changed)
     print(f"checks: {check_commit(pr, head, base, agents, quick=True)}")
-    return finish(pr, head, a)
+    return finish(pr, head, a, moved_step="show the owner the new head, then run this again with --shown <that commit>")
 
 
 # --- the merge --------------------------------------------------------------------------------
 
 
-def finish(pr: Key, head: str, a: argparse.Namespace) -> int:
+def finish(pr: Key, head: str, a: argparse.Namespace, moved_step: str = "review the new commit before merging it") -> int:
     """Merge the cleared head, or with --dry-run say it would, and confirm the merge."""
     owner, repo, number = pr
     if a.dry_run:
@@ -952,8 +963,7 @@ def finish(pr: Key, head: str, a: argparse.Namespace) -> int:
         return 0
     moved = (after.get("headRefOid") or "").lower()
     if after.get("state") == "OPEN" and moved and moved != head:
-        raise Refused(f"the head moved to {moved} while merging, so GitHub didn't merge {head}",
-                      "review the new commit before merging it")
+        raise Refused(f"the head moved to {moved} while merging, so GitHub didn't merge {head}", moved_step)
     detail = first_error(out) if out.returncode != 0 else f"the pull request is still {after.get('state')}"
     raise Unknown(f"GitHub didn't confirm the merge: {detail}")
 
