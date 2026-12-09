@@ -526,7 +526,7 @@ def check_commit(pr: Key, sha: str, base: str) -> str:
         if problems:
             raise Refused("; ".join(f"{c.name} is {c.state} in {c.where}" for c in problems),
                           next_step(any(c.status != "completed" for c in problems), any(c.status == "completed" for c in problems), False, pr))
-        return f"all {len(found)} checks on {sha[:7]} passed or were skipped"
+        return f"every check on {sha[:7]} passed or was skipped ({len(found)} in all)"
 
     found, unfinished = workflow_checks(owner, repo, sha, pull_request_only=True)
     problems, failed, pending, missing = [], False, False, False
