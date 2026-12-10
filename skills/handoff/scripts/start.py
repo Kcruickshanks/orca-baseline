@@ -15,7 +15,9 @@ that issue. Each keeps a sentence for people and ends with one machine-readable 
 `<!-- orca-start {...} -->`: a `Starting` record before the launch, a `Started` record once Orca confirms the
 prompt was delivered, or a `Start failed` record in place of the `Starting` one when Orca refused the launch and
 nothing was created. The prose-only `Starting` and `Started` comments of earlier starts count too. Only comments by
-the account gh is logged in as count.
+the account gh is logged in as count. A record writes the home folder as `~`, in each folder it names, in Orca's
+workspace ID and in the prompt, which the agent receives in that same form, so no record shows a full path from
+this computer.
 
 A start, in order:
 
@@ -168,10 +170,14 @@ def here() -> Path:
     return Path.cwd().resolve()
 
 
+def home() -> Path:
+    return Path.home()
+
+
 def portable(path: Path) -> str:
     """A folder as the record keeps it: under the home folder as ~/..., so the record doesn't spell out the home."""
     try:
-        return "~/" + path.relative_to(Path.home()).as_posix()
+        return "~/" + path.relative_to(home()).as_posix()
     except ValueError:
         return path.as_posix()
 
@@ -179,7 +185,28 @@ def portable(path: Path) -> str:
 def local_path(text: object) -> Path | None:
     if not isinstance(text, str) or not text:
         return None
-    return Path.home() / text[2:] if text.startswith("~/") else Path(text)
+    return home() / text[2:] if text.startswith("~/") else Path(text)
+
+
+def scrub(text: str) -> str:
+    """Text as a record publishes it: the home folder written as ~, with either slash and as Git Bash spells a
+    Windows drive (/c/Users/...), so no record shows a full path from this computer."""
+    h = str(home()).rstrip("\\/")
+    if not re.search(r"[\\/][^\\/]", h):  # a home at a drive's or the disk's root has nothing worth hiding
+        return text
+    forms = {h, h.replace("\\", "/"), h.replace("/", "\\")}
+    drive = re.fullmatch(r"([A-Za-z]):[\\/](.+)", h)
+    if drive:
+        forms.add(f"/{drive.group(1).lower()}/" + drive.group(2).replace("\\", "/"))
+    for form in sorted(forms, key=len, reverse=True):
+        text = re.sub(re.escape(form) + r"(?![\w-])", "~", text, flags=re.IGNORECASE)
+    return text
+
+
+def public(d: dict) -> dict:
+    """A record's data as GitHub shows it: each text with the home folder written as ~. The argv stays exact,
+    because a replay must repeat it, and its prompt was scrubbed before the launch."""
+    return {k: scrub(v) if isinstance(v, str) else v for k, v in d.items()}
 
 
 def one_line(text: str) -> str:
@@ -336,6 +363,7 @@ def prompt_of(argv: list[str]) -> str:
 
 
 def starting_body(d: dict) -> str:
+    d = public(d)
     lines = [f"Starting {d['role']} for {d['pick']} from {describe(d['from'])}.",
              f"Prompt ({d['agent']} on {d['model']}, {d['effort']} effort):", "", fenced(prompt_of(d["argv"])), ""]
     if d.get("claim"):
@@ -348,6 +376,7 @@ def starting_body(d: dict) -> str:
 
 
 def failed_body(d: dict) -> str:
+    d = public(d)
     lines = [f"Start failed for {d['pick']}: {one_line(d['error']).rstrip('.')}."]
     if d.get("claim"):
         lines.append(f"The `{d['claim']}` label was claimed and stays off, so the issue can't start twice.")
@@ -355,6 +384,7 @@ def failed_body(d: dict) -> str:
 
 
 def started_body(d: dict) -> str:
+    d = public(d)
     lines = [f"Started {d['role']} for {d['pick']} in {d['display']} on {d['branch'] or 'an unreported branch'}.",
              f"Orca workspace: `{d['orca_workspace']}`."]
     return "\n".join([*lines, "", machine_line(d)]) + "\n"
@@ -613,7 +643,8 @@ def start(a: argparse.Namespace) -> int:
 def start_pick(a: argparse.Namespace) -> int:
     owner, repo = a.repo.split("/", 1)
     pick, role, cwd = a.pick, a.role, here()
-    prompt = read_prompt(a.prompt_file)
+    written = read_prompt(a.prompt_file)
+    prompt = scrub(written)  # the record publishes the prompt, so the agent gets the same text it shows
     orca_command()  # before anything is posted, so a missing CLI leaves no record behind
     origin = source(a, cwd)
     login = whoami()
@@ -658,6 +689,9 @@ def start_pick(a: argparse.Namespace) -> int:
                  "branch": branch, "host": machine(), "cwd": portable(cwd), "from": origin, "orca_op": None,
                  "claim": None, "error": None, "argv": argv}
     where = issue.get("html_url") or f"{owner}/{repo}#{pick.issue}"
+    if prompt != written:
+        print("note: the prompt names your home folder, so the agent gets it with ~ in its place, as the record "
+              "on GitHub shows it")
     if a.dry_run:
         claim = f", remove the `{a.claim_label}` label" if a.claim_label else ""
         print(f"dry run: would record the start on {where}{claim}, and run: {shown(argv)}")

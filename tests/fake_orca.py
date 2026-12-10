@@ -14,6 +14,7 @@ State lives in the JSON file named by FAKE_ORCA_STATE, which the tests build:
   - "reject": Orca refuses before creating anything.
   - "undelivered": the agent starts, but its prompt isn't delivered.
 - rename: "ok", or "fail" to refuse `orca worktree set`.
+- root: the folder a new workspace's path starts with, C:/orca unless set.
 - next_op: a counter for operation ids, which have Orca's shape: 13 digits, a hyphen, 32 hex digits.
 
 A launch's reply has Orca 1.4.292's shape: `worktree create --agent` puts it under result.launch, beside
@@ -79,7 +80,8 @@ def launch(state: dict, argv: list[str], cwd: str, f: dict, workspace: dict | No
         return error("invalid_argument", f"Unknown TUI agent \"{f.get('--agent')}\"")
     if workspace is None:
         name = f["--name"]
-        workspace = {"id": f"repo-id::C:/orca/workspaces/{name}", "name": name, "displayName": "",
+        root = state.get("root", "C:/orca")
+        workspace = {"id": f"repo-id::{root}/workspaces/{name}", "name": name, "displayName": "",
                      "branch": f"refs/heads/{f.get('--branch') or 'owner-account/' + name}",
                      "linkedIssue": int(f["--issue"]) if "--issue" in f else None, "agent": f.get("--agent")}
         state["workspaces"].append(workspace)

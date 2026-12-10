@@ -89,6 +89,7 @@ class Scenario:
                      "modes": [], "rename": "ok", "next_op": 0, "log": []}
         self.add_issue(ISSUE, labels=[LABEL])
         self.host = "machine-a"
+        self.home: Path | None = None  # the home folder the script sees, when a test sets one
         self.crash: tuple[str, str, int] | None = None
         self.seen: dict[tuple[str, str], int] = {}
         self.calls: list[str] = []
@@ -184,6 +185,7 @@ class Scenario:
                     mock.patch.object(start_script, "machine", lambda: self.host), \
                     mock.patch.object(start_script, "here", lambda: self.cwd), \
                     mock.patch.object(start_script, "git_dir", lambda cwd: self.gitdir), \
+                    mock.patch.object(start_script, "home", (lambda: self.home) if self.home else start_script.home), \
                     contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                 try:
                     code = start_script.main()
@@ -274,6 +276,57 @@ class FreshStartTests(StartTestCase):
         self.assertTrue(started.startswith(
             "Started implementer for #5 in Implementer: #5 export-csv on feat/5-export-csv."), started)
         self.assertEqual(start_script.prompt_of(s.records()[0].data["argv"]), PROMPT)
+
+    def home_scenario(self, prompt: str) -> Scenario:
+        """A home folder that holds a name, with Orca's workspaces under it and a prompt that names it."""
+        s = self.scenario()
+        s.home = Path("C:/Users/Someone")
+        s.orca["root"] = "C:/Users/Someone/orca"
+        s.prompt.write_text(prompt + "\n", encoding="utf-8")
+        return s
+
+    def assertNoHomePath(self, s: Scenario) -> None:
+        for body in (c["body"] for c in s.gh["comments"][ISSUE]):
+            self.assertNotRegex(body, r"(?i)users[\\/]+someone(?![\w-])", "a record shows a path under the home")
+
+    def test_no_record_shows_a_path_under_the_home_folder(self):
+        s = self.home_scenario("Read C:\\Users\\Someone\\notes.md, /c/Users/Someone/todo.md and "
+                               "c:/users/someone/a.md, not C:\\Users\\Someone2\\b.md.")
+        out = s.start(from_pr=PR)
+        self.assertResult(out, 0, "started:")
+        self.assertIn("note: the prompt names your home folder", out.stdout)
+        sent = "Read ~\\notes.md, ~/todo.md and ~/a.md, not C:\\Users\\Someone2\\b.md."
+        self.assertEqual([l["prompt"] for l in s.launches()], [sent], "the agent gets the prompt the record shows")
+        starting, started = s.records()
+        self.assertEqual(start_script.prompt_of(starting.data["argv"]), sent)
+        self.assertEqual(started.data["orca_workspace"], "repo-id::~/orca/workspaces/5-export-csv")
+        self.assertIn("Orca workspace: `repo-id::~/orca/workspaces/5-export-csv`.", s.gh["comments"][ISSUE][1]["body"])
+        self.assertNoHomePath(s)
+
+    def test_a_prompt_without_the_home_folder_goes_out_unchanged_and_with_no_note(self):
+        s = self.home_scenario(PROMPT)
+        out = s.start()
+        self.assertResult(out, 0, "started:")
+        self.assertNotIn("note:", out.stdout)
+        self.assertEqual(s.launches()[0]["prompt"], PROMPT)
+
+    def test_an_error_in_a_record_writes_the_home_folder_as_a_tilde(self):
+        s = self.home_scenario("Go.")
+        s.orca["modes"] = ["undelivered"]
+        self.assertResult(s.start(from_pr=PR), 3, "unknown:")
+        starting, = s.records()
+        self.assertIn("Orca started the agent in repo-id::~/orca/workspaces/5-export-csv", starting.data["error"])
+        self.assertNoHomePath(s)
+
+    def test_a_lost_reply_for_a_prompt_that_named_the_home_folder_replays_it_exactly(self):
+        s = self.home_scenario("Read C:\\Users\\Someone\\notes.md.")
+        s.orca["modes"] = ["lost"]
+        self.assertResult(s.start(from_pr=PR), 3, "unknown:")
+        self.assertResult(s.start(from_pr=PR), 0, "started:")
+        self.assertEqual(len(s.replays()), 1, "Orca refuses a replay whose command differs from the launch")
+        self.assertEqual(s.kinds(), ["starting", "started"])
+        self.assertSafe(s)
+        self.assertNoHomePath(s)
 
     def test_every_gh_call_names_its_repo(self):
         s = self.scenario()

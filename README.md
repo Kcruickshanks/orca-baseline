@@ -138,6 +138,8 @@ Every start of a new session for an issue goes through `skills/handoff/scripts/s
 
 A `Starting` or `Started` comment marks the pick as started, so the next ranking leaves it out and lists it under Notes. A `Start failed` comment, which replaces `Starting` when Orca refused the launch and created nothing, doesn't. Only comments by the account `gh` is logged in as count, and the prose `Starting` and `Started` comments of starts made before the command count too.
 
+The comments write your home folder as `~`, in every folder they name and in the prompt, so they never show a full path from your computer. The agent gets the prompt the same way, as `~\Documents\...` rather than the full path, and the command notes when it made that change.
+
 The command's last lines give its result: `started:` or `already started:` (exit 0), `not started:` (exit 1, nothing launched), `unknown:` (exit 3), or `start failed:` (exit 4, nothing created). A rerun of the same start, after any interruption, finishes it or stops for you, and never launches a second session.
 
 ## Recover from an unknown start
