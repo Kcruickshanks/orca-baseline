@@ -88,10 +88,12 @@ RECORD_START = re.compile(r"^<!--[ \t]*orca-start\b")
 RECORD_LINE = re.compile(r"^<!--[ \t]*orca-start[ \t]+(.*?)[ \t]*-->$")
 PICK_TEXT = r"(#\d+(?:[ \t]+item[ \t]+\d+)?)"
 # Records written before this script, such as those on #60: their first line, maybe bold.
+PROSE_ROLE = r"(implementer|coordinator)"
 PROSE_STARTING = re.compile(
-    rf"^[*_]*Starting[*_]*[ \t]+([a-z]+)[ \t]+for[ \t]+{PICK_TEXT}[ \t]+from[ \t]+(.+?)\.(?=[ \t*_]|$)", re.IGNORECASE)
+    rf"^[*_]*Starting[*_]*[ \t]+{PROSE_ROLE}[ \t]+for[ \t]+{PICK_TEXT}[ \t]+from[ \t]+(.+?)\.(?=[ \t*_]|$)",
+    re.IGNORECASE)
 PROSE_STARTED = re.compile(
-    rf"^[*_]*Started[*_]*[ \t]+([a-z]+)[ \t]+for[ \t]+{PICK_TEXT}[ \t]+in[ \t]+(.+?)[ \t]+on[ \t]+(\S+?)\.?[*_]*$",
+    rf"^[*_]*Started[*_]*[ \t]+{PROSE_ROLE}[ \t]+for[ \t]+{PICK_TEXT}[ \t]+in[ \t]+(.+?)[ \t]+on[ \t]+(\S+?)\.?[*_]*$",
     re.IGNORECASE)
 HANDOFF = re.compile(r"https?://github\.com/([\w.-]+)/([\w.-]+)/(?:issues|pull)/(\d+)#issuecomment-(\d+)")
 
@@ -379,14 +381,21 @@ class Live:
 
 
 def orca_command() -> list[str]:
-    """Orca's CLI. START_ORCA overrides it, which the tests use for a fake."""
+    """Orca's CLI: `orca` on PATH, or else the one Orca names in ORCA_CLI_COMMAND for the sessions it starts.
+
+    A Windows batch file is never used, because cmd.exe reparses its arguments and can cut a prompt at a newline.
+    START_ORCA overrides both, which the tests use for a fake.
+    """
     override = os.environ.get("START_ORCA")
     if override:
         return [sys.executable, override] if override.endswith(".py") else [override]
     found = shutil.which("orca")
-    if not found:
-        raise Refused("Orca's CLI (orca) isn't on PATH", "start Orca, or install its CLI, then run this again")
-    return [found]
+    if found and not found.lower().endswith((".cmd", ".bat")):
+        return [found]
+    named = os.environ.get("ORCA_CLI_COMMAND") or ""
+    if named and Path(named).is_file() and not named.lower().endswith((".cmd", ".bat")):
+        return [named]
+    raise Refused("Orca's CLI (orca) isn't on PATH", "start Orca, or install its CLI, then run this again")
 
 
 @dataclass
@@ -435,7 +444,9 @@ def classify(out: subprocess.CompletedProcess | None, failure: str) -> Outcome:
             return Outcome("lost", op=op if isinstance(op, str) and op else None, error=message)
         return Outcome("rejected", error=message)
     result = data.get("result") if isinstance(data.get("result"), dict) else {}
-    launch = result.get("launch") if isinstance(result.get("launch"), dict) else {}
+    # `worktree create --agent` nests the launch under result.launch, beside result.worktree; `agent launch` puts
+    # the same fields straight under result.
+    launch = result.get("launch") if isinstance(result.get("launch"), dict) else result
     worktree = result.get("worktree") if isinstance(result.get("worktree"), dict) else {}
     wid = worktree.get("id") or launch.get("worktreeId")
     branch = (worktree.get("branch") or "").removeprefix("refs/heads/") or None
@@ -616,8 +627,10 @@ def start_pick(a: argparse.Namespace) -> int:
     records = pick_records(owner, repo, pick, login)
     same = [r for r in records if r.kind == "starting" and r.origin == origin
             and (r.role == role or origin.startswith("pr:"))]
+    # A merge's start in another role is this start; a Started line the owner posted by hand carries no op.
     ops = {r.data.get("op") for r in same if r.data.get("op")}
-    started = [r for r in records if r.kind == "started" and (r.role == role or r.data.get("op") in ops)]
+    roles = {role, *(r.role for r in same)}
+    started = [r for r in records if r.kind == "started" and (r.role in roles or r.data.get("op") in ops)]
     if started:
         r = min(started, key=lambda x: x.order)
         print(f"already started: {r.role} for {pick} in {r.data.get('display') or 'an unnamed workspace'} on "
@@ -752,6 +765,9 @@ def continue_work(a: argparse.Namespace) -> int:
             raise Unknown(f"an earlier run for the handoff at {link} saved no Orca operation, so it may or may not "
                           f"have launched (receipt {path})")
         run_from = local_path(receipt.get("cwd")) or cwd
+        if not run_from.is_dir():
+            raise Unknown(f"the folder the launch for the handoff at {link} ran from, {receipt.get('cwd')}, is gone, "
+                          f"and Orca replays a launch only from the same folder (receipt {path})")
         if a.dry_run:
             print(f"dry run: would replay Orca's launch {op} for the handoff at {link}")
             return 0

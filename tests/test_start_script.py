@@ -359,6 +359,28 @@ class FreshStartTests(StartTestCase):
         self.assertResult(s.start(), 0, "started:")
         self.assertEqual(len(s.launches()), 1)
 
+    def test_without_orca_on_path_it_uses_the_cli_orca_names_and_never_a_batch_file(self):
+        # PR #83 pass 1, suggestion 3: Orca names its CLI in ORCA_CLI_COMMAND for the sessions it starts.
+        s = self.scenario()
+        cli = s.dir / ("orca.exe" if os.name == "nt" else "orca")
+        cli.write_text("", encoding="utf-8")
+        batch = s.dir / "orca.cmd"
+        batch.write_text("", encoding="utf-8")
+        cases = [(None, str(cli), [str(cli)]), (str(batch), str(cli), [str(cli)]), (None, str(batch), None),
+                 (None, None, None), (str(cli), str(batch), [str(cli)])]
+        for on_path, named, expected in cases:
+            with self.subTest(on_path=on_path, named=named):
+                env = {k: v for k, v in os.environ.items() if k not in ("START_ORCA", "ORCA_CLI_COMMAND")}
+                if named:
+                    env["ORCA_CLI_COMMAND"] = named
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.object(start_script.shutil, "which", lambda name: on_path):
+                    if expected is None:
+                        with self.assertRaises(start_script.Refused):
+                            start_script.orca_command()
+                    else:
+                        self.assertEqual(start_script.orca_command(), expected)
+
     def test_usage_errors_exit_2(self):
         s = self.scenario()
         for argv in (["--repo", REPO, "--pick", "5"],
@@ -636,6 +658,25 @@ class SecondStartTests(StartTestCase):
         self.assertResult(out, 0, "already started: coordinator for #5")
         self.assertEqual(len(s.launches()), 1)
 
+    def test_a_merges_start_settled_by_hand_in_another_role_counts_too(self):
+        # PR #83 pass 1, suggestion 1: the owner's Started line carries no op, so the role must match it.
+        s = self.scenario()
+        s.orca["modes"] = ["undelivered"]
+        self.assertResult(s.start(role="coordinator", from_pr=PR), 3, "unknown:")
+        s.comment(ISSUE, "Started coordinator for #5 in Coordinator: #5 export-csv on owner-account/5-export-csv.",
+                  at="2026-12-09T13:00:00Z")
+        out = s.start(role="implementer", from_pr=PR)
+        self.assertResult(out, 0, "already started: coordinator for #5 in Coordinator: #5 export-csv")
+        self.assertEqual((len(s.launches()), s.replays()), (1, []))
+
+    def test_an_ordinary_comment_that_starts_with_starting_is_not_a_record(self):
+        # PR #83 pass 1, suggestion 2: only the two roles the prose records ever named count.
+        s = self.scenario()
+        s.comment(ISSUE, "Starting work for #5 from the new branch. Will report back.")
+        s.comment(ISSUE, "Started review for #5 in my head on paper.")
+        self.assertEqual(s.records(), [])
+        self.assertEqual(s.run(["--list-started", "--repo", REPO]).stdout, "none\n")
+
     def test_prose_records_from_before_this_script_count(self):
         s = self.scenario()
         s.comment(ISSUE, "Starting implementer for #5 from Coordinator: #7 source. Prompt: Run it.")
@@ -708,6 +749,29 @@ class ContinueTests(StartTestCase):
         out = s.cont(handoff="https://github.com/acme/widgets/issues/5#issuecomment-4343")
         self.assertResult(out, 0, "started:")
         self.assertEqual(len(s.launches()), 2)
+
+    def test_continue_reads_agent_launchs_reply_with_its_fields_straight_under_result(self):
+        # Orca 1.4.292's `agent launch --json` prints worktreeId, operationId and prompt under result, with no
+        # result.launch or result.worktree, unlike `worktree create --agent --json` (PR #83 pass 1, F1).
+        s = self.scenario()
+        self.assertResult(s.cont(), 0, "started:")
+        reply = s.orca["ledger"][s.launches()[0]["operation"]]["reply"]["result"]
+        self.assertNotIn("launch", reply)
+        self.assertNotIn("worktree", reply)
+        self.assertEqual(reply["prompt"]["outcome"], "handed-to-terminal")
+
+    def test_a_continue_whose_folder_is_gone_stops_for_the_owner_before_replaying(self):
+        s = self.scenario()
+        s.orca["modes"] = ["lost"]
+        self.assertResult(s.cont(), 3, "unknown: Orca didn't confirm the launch")
+        receipt = s.gitdir / "orca-start" / "continue-4242.json"
+        data = json.loads(receipt.read_text(encoding="utf-8"))
+        data["cwd"] = str(s.dir / "gone")
+        receipt.write_text(json.dumps(data), encoding="utf-8")
+        out = s.cont()
+        self.assertResult(out, 3, "unknown: the folder the launch for the handoff")
+        self.assertEqual(out.stdout.splitlines()[-1], "next: " + start_script.OWNER)
+        self.assertEqual(s.replays(), [])
 
     def test_a_refused_continue_leaves_no_receipt(self):
         s = self.scenario()
