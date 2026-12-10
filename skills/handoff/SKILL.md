@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Use when a session ends or changes goal, to save its state and write the next one's starter prompt. Triggers when the owner asks to hand off, wrap up or end the session, or start fresh in a new session, or accepts an agent's offer to hand off. A request to move to a new task calls for the offer, not the handoff. Saves task state, decisions, project rules and to-dos where the next session will look, then confirms nothing important lives only in the chat.
+description: Use when a session ends or changes goal, to save its state and write the next one's starter prompt. Triggers when the owner asks to hand off, wrap up or end the session, or start fresh in a new session, or accepts an agent's offer to hand off. A request to move to a new task calls for the offer, not the handoff. Also covers starting a held issue when the owner asks for it, which runs only the start. Saves task state, decisions, project rules and to-dos where the next session will look, then confirms nothing important lives only in the chat.
 ---
 
 # Handoff
@@ -64,38 +64,52 @@ Nothing from you.   (or the ask)
 
 ## 5. Start the next session
 
-Start the next session now, unless the owner said hold: asking for the handoff or accepting it is the go-ahead, so don't ask again. Start it in Orca with the agent id, model and effort from the starter prompt's `Start:` line; `orca agent installed` lists the ids. The coordinator and the implementer start sessions with these same commands, naming and record, each with its own prompt and settings.
+Start the next session now, unless the owner said hold: asking for the handoff or accepting it is the go-ahead, so don't ask again. Use the agent id, model and effort from the starter prompt's `Start:` line; `orca agent installed` lists the ids. The coordinator, the implementer, and any session the owner asks to start held work start sessions the same way, each with its own prompt and settings.
 
-Save the prompt's text below the `---` line to a file with your file tool, as UTF-8, and pass the file's contents as `--prompt`. Never paste the prompt into the command: inside double quotes, the shell runs whatever is in backticks and expands `$`, so the role name in backticks would be lost or run as a command. The commands below read the file in a POSIX shell. In PowerShell, use `--prompt (Get-Content -Raw -Encoding UTF8 -LiteralPath <prompt-file>)` instead; without `-Encoding UTF8`, Windows PowerShell 5.1 misreads non-ASCII characters. It also drops double quotes inside a program's arguments, so leave them out of the prompt. A fixed one-line prompt with no backticks, `$` or double quotes, such as `Run the implementer skill for <issue link>`, goes into the command as it is instead: `--prompt "Run the implementer skill for <issue link>"`.
+Save the prompt's text below the `---` line to a file with your file tool, as UTF-8.
 
-- **New work**, such as another issue, gets a fresh workspace from the latest `main`, named for its role and issue. `<N>` is the issue number and `<topic>` a few words joined by hyphens, for example `12-export-csv`, `feat/12-export-csv` and `Implementer: #12 export-csv`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`, or from `result.launch.worktreeId` if that's missing. `--no-parent` makes the new workspace top-level, rather than a child of yours that the cleanup rules may remove first.
+**New work for an issue**, or for an unfiled item of a tracking issue, goes through the start command in this skill's `scripts/` folder, whoever starts it. It passes the prompt to Orca without a shell, so backticks, `$` and quotes arrive intact.
 
-  ```sh
-  git fetch origin
-  orca worktree create --repo name:<repo> --name <N>-<topic> --branch <type>/<N>-<topic> \
-    --base-branch origin/main --issue <N> --no-parent \
-    --agent <agent id> --model <model> --effort <effort> --prompt "$(cat <prompt-file>)" --json
-  orca worktree set --worktree <id> --display-name "<Role>: #<N> <topic>"
-  ```
+```sh
+uv run <this skill's folder>/scripts/start.py --repo <owner>/<repo> --pick <N> --role <implementer | coordinator> \
+  --topic <topic> --agent <agent id> --model <model> --effort <effort> --prompt-file <prompt-file>
+```
 
-  If there is no issue yet, such as for a coordinator who will write one, leave out `--issue`, `--branch` and the number: `--name <topic>` and `Coordinator: <topic>`. A coordinator shaping an item of a tracking issue uses that issue's number, for example `--name 18-item-10` and `Coordinator: #18 item 10`.
+- `--pick` is the issue number, or `"<N> item <k>"` for an unfiled item of tracking issue `<N>`, which needs no topic. `<topic>` is a few words joined by hyphens, such as `export-csv`.
+- A start that the owner's merge reply authorizes adds `--from-pr <owner>/<repo>#<M>`, the merged pull request, and the claim of an `agent-ready` issue adds `--claim-label agent-ready` (the implementer's `references/after-merge.md`). Any other start comes from your workspace.
+- The new workspace starts from the latest `main` as a top-level workspace, named `<N>-<topic>`, on the branch `feat/<N>-<topic>` for an implementer (`--type fix` or another type replaces `feat`), with the display name `<Role>: #<N> <topic>`, or `Coordinator: #<N> item <k>` for an item.
+- `--dry-run` shows what it would do and changes nothing.
 
-- **Continuing the same work** in an existing workspace, such as this one, starts the agent there. `orca worktree current --json` gives this workspace's id in `result.worktree.id`.
+It records the start on the pick's issue before it launches, refuses a second start of the same pick and role, and records whether the start was confirmed, failed or is unknown (README, "How a start is recorded"). Report its result line, the last line before any `next:` line:
 
-  ```sh
-  orca agent launch --worktree <id> --agent <agent id> --model <model> --effort <effort> \
-    --prompt "$(cat <prompt-file>)" --json
-  ```
+- `started:` or `already started:` (exit 0): the session runs, in the workspace and on the branch it names.
+- `not started:` (exit 1): it launched nothing, for the reason it gives, such as another session owning the pick or a label already gone. Its `next:` line says what to do.
+- `unknown:` (exit 3): it can't tell whether the session started. If its `next:` line says to run it again on this machine, run the same command again: it replays Orca's launch rather than launching another. Otherwise tell the owner, with its output.
+- `start failed:` (exit 4): Orca refused the launch and nothing was created. Report the error.
 
-Record each start in a new workspace on GitHub, because Orca workspaces are per machine and a comment is the only record every machine sees. Continuing the same work in an existing workspace adds no record, because the first start's record still covers it. The record goes on the pick's issue, or on its tracking issue for an unfiled item. Skip it only when there's neither, such as for a coordinator who will write an issue for a standalone idea. To record a start:
+Never start the same pick another way after any of these, because that second launch is what the command prevents.
 
-- Just before the launch, comment `Starting <role> for <pick> from <your workspace>.`, with the starter prompt or a link to it. `<pick>` is `#<N>`, or `#<N> item <k>` for an unfiled item. Your workspace's display name says whose start it is.
-- Read the comments again. If an earlier `Starting` comment for the same pick and role is there, it owns the start: delete yours with `gh api -X DELETE "repos/{owner}/{repo}/issues/comments/<id>"`, using the id at the end of your comment's link, and don't launch.
-- Once Orca confirms the launch, comment `Started <role> for <pick> in <workspace> on <branch>.`
-- If Orca rejects the launch and nothing started, delete your `Starting` comment, so the pick can be chosen again, and report the error. If Orca can't confirm either way, keep the comment, add the error under it, and report the start as unconfirmed.
+**Continuing the same work** in an existing workspace, such as this one, launches the agent there, keyed by the link to the task-state comment from step 2. It adds no start record, because the first start's record still covers it. Run it from that workspace; run again with the same link, it never launches a second agent, and its result lines read as above.
 
-A `Starting` comment that's still there marks the pick it names as started, and only that pick: one for `#18 item 5` doesn't mark item 6. A ranking of next issues leaves out a pick with one for an implementer, and a pick that needs scoping if it has one for a coordinator. It lists each pick it leaves out, so a record whose session has ended can't hide work.
+```sh
+uv run <this skill's folder>/scripts/start.py --continue --handoff <task-state comment link> \
+  --agent <agent id> --model <model> --effort <effort> --prompt-file <prompt-file>
+```
 
-If the owner said hold, give them the command instead of running it, and report Next as "on hold". The starter prompt stays in the task-state comment either way.
+**New work with no issue**, such as a quick change or a coordinator who will write an issue for a standalone idea, has nothing to record a start on, so it uses Orca directly, in a fresh workspace from the latest `main`, named for its role and topic, such as `--name <topic>` and `Coordinator: <topic>`. The display name, which Orca's sidebar shows, can hold spaces and colons; the branch and folder can't. `orca worktree create` can't set it, so `orca worktree set` does, with the id from the create's `result.worktree.id`, or from `result.launch.worktreeId` if that's missing. `--no-parent` makes the new workspace top-level, rather than a child of yours that the cleanup rules may remove first.
+
+```sh
+orca worktree create --repo name:<repo> --name <topic> [--branch <branch>] --base-branch origin/main --no-parent \
+  --agent <agent id> --model <model> --effort <effort> --prompt "$(cat <prompt-file>)" --json
+orca worktree set --worktree <id> --display-name "<Role>: <topic>"
+```
+
+Never paste the prompt into that command: inside double quotes, the shell runs whatever is in backticks and expands `$`, so the role name in backticks would be lost or run as a command. The command reads the file in a POSIX shell. In PowerShell, use `--prompt (Get-Content -Raw -Encoding UTF8 -LiteralPath <prompt-file>)` instead; without `-Encoding UTF8`, Windows PowerShell 5.1 misreads non-ASCII characters. It also drops double quotes inside a program's arguments, so leave them out of the prompt.
+
+A `Starting` or `Started` record marks the pick it names as started, and only that pick: one for `#18 item 5` doesn't mark item 6. A `Start failed` record doesn't. A ranking of next issues leaves out a pick with one for an implementer, and a pick that needs scoping if it has one for a coordinator, using the command's `--list-started` (the implementer's `references/report.md`). It lists each pick it leaves out, so a record whose session has ended can't hide work.
+
+If the owner said hold, start nothing, and report Next as "on hold". For an issue or an item, tell the owner to say "start #<N>", or "start #<N> item <k>", in any session when they're ready, so the start uses the settings the issue's tier picks at that moment. For a continuation or work with no issue, give them the command instead. The starter prompt stays in the task-state comment either way.
+
+**When the owner says "start #<N>"** in any session, start that pick with the start command, and skip the rest of this skill. Read the issue with its comments. If a task-state comment holds a starter prompt for the pick, use its prompt and role. Otherwise the role is the implementer if the issue's criteria are approved, which the coordinator records under Context, or the coordinator if it needs shaping, and the prompt is `Run the <role> skill for <issue link>`. Choose the agent, model and effort from the project's Roles section for the issue's tier at that moment, then report the command's result line.
 
 The next goal starts in a fresh session unless the owner decides otherwise.

@@ -619,6 +619,16 @@ class SecondStartTests(StartTestCase):
         self.assertResult(t.start(), 3, "unknown: the start recorded at")
         self.assertEqual(t.launches(), [])
 
+    def test_a_started_line_the_owner_posts_after_checking_settles_an_unknown_start(self):
+        # README, "Recover from an unknown start": the agent runs, so the owner posts the Started line by hand.
+        s = self.scenario()
+        s.orca["modes"] = ["undelivered"]
+        self.assertResult(s.start(), 3, "unknown:")
+        s.comment(ISSUE, "Started implementer for #5 in Implementer: #5 export-csv on feat/5-export-csv.",
+                  at="2026-12-09T13:00:00Z")
+        self.assertResult(s.start(), 0, "already started: implementer for #5 in Implementer: #5 export-csv")
+        self.assertEqual((len(s.launches()), s.replays()), (1, []))
+
     def test_a_merges_start_in_another_role_counts_as_that_merges_start(self):
         s = self.scenario()
         self.assertResult(s.start(role="coordinator", from_pr=PR), 0, "started: coordinator for #5")

@@ -48,7 +48,13 @@ Reply "merge, go" to start #<n>, "merge, start #<m>" for another, or "merge" to 
 
 Post the Merging starts line or the Next up block on the pull request too, where `after-merge.md` reads it. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread.
 
-**Rank Next up.** Read every open issue in this repo with `gh issue list --state open --limit 1000 --json number,title,body,labels`, since the default stops at 30; if it returns as many issues as the limit, raise the limit and read again. Also read the comments on any tracking issue among them, where the owner may have set an order. Leave out the issues this pull request closes (`gh pr view <N> --json closingIssuesReferences`). Also leave out any pick that's already started, as `handoff` step 5 defines: its issue, or its tracking issue for an unfiled item, still has a `Starting` comment for that pick, for an implementer or, if the pick needs scoping, for a coordinator. List each pick you leave out this way under Notes, such as `Left out as started: #18 item 5 (coordinator, since 2026-12-04)`, so a record whose session has ended can't hide work. List up to three of the rest, ranked by these rules, in order:
+**Rank Next up.** Read every open issue in this repo with `gh issue list --state open --limit 1000 --json number,title,body,labels`, since the default stops at 30; if it returns as many issues as the limit, raise the limit and read again. Also read the comments on any tracking issue among them, where the owner may have set an order. Leave out the issues this pull request closes (`gh pr view <N> --json closingIssuesReferences`). Also leave out any pick that's already started, as `handoff` step 5 defines. One command reads every open issue's comments and prints a line for each started pick and role, such as `#18 item 5 coordinator: not confirmed, from Coordinator: #18 item 4, since 2026-12-04, <link>`:
+
+```sh
+uv run <the handoff skill's folder>/scripts/start.py --list-started --repo <owner>/<repo>
+```
+
+Leave out a pick it lists for an implementer, and a pick that needs scoping if it lists one for a coordinator. If it doesn't exit 0, say under Notes that the started picks couldn't be read, rather than guessing. List each pick you leave out this way under Notes, such as `Left out as started: #18 item 5 (coordinator, since 2026-12-04)`, so a record whose session has ended can't hide work. List up to three of the rest, ranked by these rules, in order:
 
 1. The owner's written order wins, such as a tracking issue's list or a dated note. Skip parked items.
 2. Issues this merge unblocks, or that block others, come up.
