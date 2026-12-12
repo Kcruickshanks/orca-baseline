@@ -154,6 +154,12 @@ class Checkout:
             (path / "b.txt").write_text("new\n", encoding="utf-8")
 
 
+def result(out: subprocess.CompletedProcess) -> str:
+    """The start command's result line: its last line before any `next:` line."""
+    lines = [line for line in out.stdout.splitlines() if not line.startswith(("next: ", "warning: "))]
+    return lines[-1] if lines else ""
+
+
 @dataclass
 class Run:
     """What one run of the merge step did, and what its report to the owner would say."""
@@ -170,8 +176,8 @@ class MergeStep:
     """One merge step, for PR #7, run as after-merge.md says, as many times as a test asks.
 
     `starts` is what the pull request carries: "merging" for a `Merging starts #9.` line, or "next" for a Next up
-    block whose top pick is `#9 ...: Needs you to scope it`, which the owner's "merge, go" picks. The step reads
-    nothing else to choose the start: no queue, and not #9's state now.
+    block whose top pick is `#9 ...: Needs you to scope it`, which the owner's "merge, go" picks. The step takes the
+    pick and role from nothing else, and looks at the queue only while no start of #9 is recorded.
     """
 
     def __init__(self, starts: str) -> None:
@@ -223,6 +229,18 @@ class MergeStep:
                 self.git.land()
         return code, stdout.getvalue()
 
+    def gh(self, *args: str):
+        """One gh call against the issues' fake, as the step makes it, and the JSON it prints."""
+        s = self.start_side
+        s.gh_path.write_text(json.dumps(s.gh), encoding="utf-8")
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"FAKE_GH_STATE": str(s.gh_path)}), contextlib.redirect_stdout(out):
+            code = start_tests.fake_gh.main(list(args))
+        s.gh = json.loads(s.gh_path.read_text(encoding="utf-8"))
+        if code != 0:
+            raise AssertionError(f"fake gh {args} failed")
+        return json.loads(out.getvalue())
+
     def link(self) -> str:
         """`gh pr view <N> --repo <owner>/<repo> --json url --jq .url`, against the pull request's fake."""
         m = self.merge_side
@@ -257,11 +275,22 @@ class MergeStep:
         else:
             role, claim = "coordinator", False  # the block's line says "Needs you to scope it"
         s.prompt.write_text(f"Run the {role} skill for https://github.com/{REPO}/issues/9\n", encoding="utf-8")
-        out = s.start(pick="9", role=role, topic="follow-up", from_pr=self.link(), claim=claim)
+        args = {"pick": "9", "role": role, "topic": "follow-up", "from_pr": self.link(), "claim": claim}
+        if self.starts == "merging":
+            dry = s.start("--dry-run", **args)
+            if result(dry).startswith("dry run: would record the start"):  # nothing has started #9: check the queue
+                oldest = self.gh("issue", "list", "--repo", REPO, "--label", LABEL, "--state", "open",
+                                 "--search", "sort:created-asc", "--limit", "1", "--json", "number,title")
+                if not oldest:
+                    run.started = "nothing: no agent-ready issue is open"
+                    return
+                if oldest[0]["number"] != 9:
+                    run.started = f"nothing: #{oldest[0]['number']} is the oldest agent-ready issue, not #9"
+                    return
+        out = s.start(**args)
         if out.returncode == "crash":
             raise Crash("stopped inside the start command")
-        lines = [line for line in out.stdout.splitlines() if not line.startswith(("next: ", "warning: "))]
-        run.started, run.start_code = (lines[-1] if lines else ""), out.returncode
+        run.started, run.start_code = result(out), out.returncode
         if out.returncode in (3, 4):
             run.asks.append(out.stdout.strip().splitlines()[-1])
 
@@ -364,12 +393,14 @@ class NormalMergeTests(MergeStepTestCase):
         self.assertOnce(step)
         self.assertEqual(len(step.launches()), 1)
 
-    def test_an_older_issue_labelled_since_the_report_does_not_change_the_pick(self):
+    def test_an_older_issue_labelled_since_the_report_starts_nothing(self):
+        # PR #86 pass 2, F4: as before this change, for a merge that hasn't started anything.
         step = self.step()
         step.start_side.add_issue(OLDER, labels=[LABEL])
         run = step.run()
-        self.assertStarted(step, run, "started:")
-        self.assertEqual(step.labels(OLDER), [LABEL])
+        self.assertEqual(run.started, "nothing: #3 is the oldest agent-ready issue, not #9")
+        self.assertEqual((step.launches(), step.records(), step.labels(PICK)), ([], [], [LABEL]))
+        self.assertNotIn("POST", sum(step.start_side.gh["log"], []), "the dry run posted a record")
         self.assertOnce(step)
 
     def test_an_issue_the_owner_held_starts_nothing(self):
@@ -378,11 +409,10 @@ class NormalMergeTests(MergeStepTestCase):
         self.assertEqual(held_in_reply.run().started, "nothing: the owner held #9")
         held_by_label = self.step()
         held_by_label.start_side.gh["issues"][PICK]["labels"] = []
-        run = held_by_label.run()
-        self.assertEqual(run.start_code, 1, run)
-        self.assertTrue(run.started.startswith("not started: the `agent-ready` label is already off #9"), run)
+        self.assertEqual(held_by_label.run().started, "nothing: #12 is the oldest agent-ready issue, not #9")
         for step in (held_in_reply, held_by_label):
             self.assertEqual((step.launches(), step.records()), ([], []))
+            self.assertNotIn("POST", sum(step.start_side.gh["log"], []))
             self.assertOnce(step)
 
 
