@@ -71,7 +71,7 @@ When the owner says merge:
 
    Act on each run's result:
 
-   - **Exit 0** ends `dry run: would merge <commit>` for the dry run, and `merged <merge commit>` for the merge.
+   - **Exit 0** ends `dry run: would merge <commit>` for the dry run, and `merged <merge commit>` for the merge. Once the pull request has merged, both end `merged <merge commit>`, as when this step runs again after stopping partway (`after-merge.md`): go on to step 4.
    - **Exit 1** means it refused, and its last two lines give the reason and the next step. A head that isn't the commit you showed means showing the owner the new head (step 3) and waiting for their word again. A refusal for a path, the label or an issue means leaving the lane (step 5).
    - **Exit 3** means the outcome is unknown: look at the pull request, then run it again.
 4. Once it has merged, take steps 3, 5 and 7 of `after-merge.md`: update the permanent checkout, mark the workspace done, and leave it in place. A quick merge starts no other work, because its message named none. Report `Merged PR #<N> as <sha>. Nothing from you.`
