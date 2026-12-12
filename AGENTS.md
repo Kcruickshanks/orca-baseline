@@ -34,7 +34,7 @@ Whoever starts a session passes its model and reasoning effort (for an Orca work
 | Tier | Implementer | Reviewer |
 | --- | --- | --- |
 | Routine | `claude-opus-5-5`, xhigh effort | `gpt-6.2-sol`, xhigh effort |
-| Standard | `claude-opus-5-5`, xhigh effort | `gpt-6.2-astra`, xhigh effort |
+| Standard | `claude-opus-5-5`, xhigh effort | `gpt-6.3-astra`, xhigh effort |
 
 Each of the implementer's and the reviewer's settings, the model and the effort, comes from the first of these that sets it:
 
@@ -44,7 +44,7 @@ Each of the implementer's and the reviewer's settings, the model and the effort,
 
 A Roles section with no tier table has its role settings treated as the standard row, and a routine issue in such a project uses them. Work with no issue uses the standard row. Raising an issue's tier expires the values approved for the old tier. A running session keeps the settings it started on; later launches for the same task use the recorded tier.
 
-On #34's code fixtures, the routine reviewer reached the standard reviewer's verdicts on 25% to 40% of the quota, but it missed subtler findings, so only routine work uses it. Almost every issue here changes workflow rules, so most are standard.
+On #34's code fixtures, the routine reviewer reached the verdicts of `gpt-6.2-astra`, the standard reviewer then, on 25% to 40% of the quota, but it missed subtler findings, so only routine work uses it. Almost every issue here changes workflow rules, so most are standard.
 
 **High-risk paths**, which make an issue standard whatever its size: everything under `skills/`, including the reviewer's scripts, and `scripts/install_skills.py` and `scripts/new_project.py`, because each reaches every project or machine.
 
