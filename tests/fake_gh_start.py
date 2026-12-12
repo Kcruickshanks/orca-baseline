@@ -4,7 +4,10 @@ State lives in the JSON file named by FAKE_GH_STATE, which the tests build:
 
 - user: the logged-in account, which `gh api user` reports.
 - now: the created_at of a comment posted through the fake.
-- issues: "<owner>/<repo>#<N>" -> {state, title, labels (names), pull_request (true for a pull request)}.
+- issues: "<owner>/<repo>#<N>" -> {state, title, labels (names), pull_request (true for a pull request), body}.
+  `gh issue list --repo <repo> --label <name> --state open --search "sort:created-asc" --limit <n> --json
+  number,title` lists the open issues with that label, oldest (lowest number) first, as the implementer's merge
+  step queries them.
 - comments: "<owner>/<repo>#<N>" -> comments as the REST API lists them: {id, user, body, created_at, html_url}.
 - next_id: the id the next posted comment gets.
 - page_cap: the most items GitHub serves per page (100); a test lowers it to spread a listing over pages. A
@@ -162,7 +165,7 @@ def api_command(state: dict, argv: list[str]) -> int:
     if len(rest) == 2 and method == "GET":
         number = int(rest[1])
         item = {"number": number, "title": issue.get("title", ""), "state": issue["state"],
-                "labels": [{"name": n} for n in issue.get("labels", [])],
+                "body": issue.get("body", ""), "labels": [{"name": n} for n in issue.get("labels", [])],
                 "comments": len(state["comments"].get(issue_key, [])),
                 "html_url": f"https://github.com/{repo}/{'pull' if issue.get('pull_request') else 'issues'}/{number}"}
         if issue.get("pull_request"):
@@ -214,6 +217,25 @@ def api_command(state: dict, argv: list[str]) -> int:
     return fail(f"fake gh: unsupported {method} {endpoint}")
 
 
+def issue_list(state: dict, argv: list[str]) -> int:
+    """gh issue list, with only the flags the merge step's query uses."""
+    opts = dict(zip(argv[::2], argv[1::2]))
+    if len(argv) % 2 or set(opts) - {"--repo", "--label", "--state", "--search", "--limit", "--json"}:
+        return fail(f"fake gh: unsupported issue list {argv}")
+    if "--repo" not in opts or opts.get("--search", "sort:created-asc") != "sort:created-asc":
+        return fail("fake gh: issue list needs --repo, and sorts only by sort:created-asc")
+    found = []
+    for key, issue in sorted(state["issues"].items(), key=lambda kv: int(kv[0].split("#")[1])):
+        if (key.split("#")[0].lower() != opts["--repo"].lower() or issue.get("pull_request")
+                or issue["state"] != opts.get("--state", "open")
+                or ("--label" in opts and opts["--label"] not in issue.get("labels", []))):
+            continue
+        found.append({"number": int(key.split("#")[1]), "title": issue.get("title", "")})
+    fields = opts.get("--json", "number,title").split(",")
+    print(json.dumps([{k: item[k] for k in fields} for item in found[:int(opts.get("--limit", "30"))]]))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     path = Path(os.environ["FAKE_GH_STATE"])
     state = json.loads(path.read_text(encoding="utf-8"))
@@ -221,6 +243,8 @@ def main(argv: list[str]) -> int:
     try:
         if argv[:1] == ["api"]:
             return api_command(state, argv[1:])
+        if argv[:2] == ["issue", "list"]:
+            return issue_list(state, argv[2:])
         return fail(f"fake gh: unsupported command {argv[:1]}")
     finally:
         path.write_text(json.dumps(state, indent=1), encoding="utf-8")
