@@ -44,7 +44,7 @@ Reply "merge, go" to start #<n>, "merge, start #<m>" for another, or "merge" to 
 - **Your calls**: for example, how you read an ambiguous criterion.
 - **Filed**: each issue you filed, with its link. Only an issue with the label gets `(agent-ready)`.
 - **Notes**: the notes from every pass, yours and the reviewer's, each narrower variant, with the finding it narrows and the pass that found it, each Markdown file the change adds, with the reason the pull request gives, and each pick Next up left out as started.
-- **Merging starts**: first run the query in step 4 of `after-merge.md` for the oldest open `agent-ready` issue in this repo. If it finds one, `Merging starts #<n>.` replaces the Next up block, and the last line reads `Reply "merge", or "merge, hold #<n>".` The owner may also remove the label. If it finds none, rank Next up (below).
+- **Merging starts**: first find the oldest open `agent-ready` issue in this repo, with `gh issue list --label agent-ready --state open --search "sort:created-asc" --limit 1 --json number,title`. If it finds one, `Merging starts #<n>.` replaces the Next up block, and the last line reads `Reply "merge", or "merge, hold #<n>".` The owner may also remove the label. If it finds none, rank Next up (below).
 
 Post the Merging starts line or the Next up block on the pull request too, where `after-merge.md` reads it. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread.
 

@@ -76,7 +76,7 @@ uv run <this skill's folder>/scripts/start.py --repo <owner>/<repo> --pick <N> -
 ```
 
 - `--pick` is the issue number, or `"<N> item <k>"` for an unfiled item of tracking issue `<N>`, which needs no topic. `<topic>` is a few words joined by hyphens, such as `export-csv`.
-- A start that the owner's merge reply authorizes adds `--from-pr <owner>/<repo>#<M>`, the merged pull request, and the claim of an `agent-ready` issue adds `--claim-label agent-ready` (the implementer's `references/after-merge.md`). Any other start comes from your workspace.
+- A start that the owner's merge reply authorizes adds `--from-pr` with the merged pull request's link, and the claim of an `agent-ready` issue adds `--claim-label agent-ready` (the implementer's `references/after-merge.md`). Any other start comes from your workspace.
 - The new workspace starts from the latest `main` as a top-level workspace, named `<N>-<topic>`, on the branch `feat/<N>-<topic>` for an implementer (`--type fix` or another type replaces `feat`), with the display name `<Role>: #<N> <topic>`, or `Coordinator: #<N> item <k>` for an item.
 - `--dry-run` shows what it would do and changes nothing.
 
