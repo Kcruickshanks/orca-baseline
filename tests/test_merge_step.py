@@ -10,11 +10,10 @@ point, as a usage limit, a sleeping computer or an Orca crash would, changes wha
 and runs the whole step again from the top. Every case must end with the pull request merged once, the permanent
 checkout fast-forwarded at most once, and at most the one start the owner's merge reply authorized launched.
 
-GitHub is the fakes the two scripts' own tests use: tests/fake_gh_merge.py serves the pull request, and
-tests/fake_gh_start.py the issues a start is recorded on, with the step's `gh issue list` query. Orca is
-tests/fake_orca.py. The permanent checkout and its origin are throwaway Git repos, built once and copied for each
-test, so the update runs real Git and shows what a second pull, or a pull cut off partway, really does. The query
-names its repo, which the real step leaves to gh, because the fake has no folder to read it from.
+GitHub is the fakes the two scripts' own tests use: tests/fake_gh_merge.py serves the pull request and its link,
+and tests/fake_gh_start.py the issues a start is recorded on. Orca is tests/fake_orca.py. The permanent checkout and
+its origin are throwaway Git repos, built once and copied for each test, so the update runs real Git and shows what a
+second pull, or a pull cut off partway, really does.
 """
 
 from __future__ import annotations
@@ -171,7 +170,8 @@ class MergeStep:
     """One merge step, for PR #7, run as after-merge.md says, as many times as a test asks.
 
     `starts` is what the pull request carries: "merging" for a `Merging starts #9.` line, or "next" for a Next up
-    block whose top pick is #9, which the owner's "merge, go" picks.
+    block whose top pick is `#9 ...: Needs you to scope it`, which the owner's "merge, go" picks. The step reads
+    nothing else to choose the start: no queue, and not #9's state now.
     """
 
     def __init__(self, starts: str) -> None:
@@ -184,6 +184,7 @@ class MergeStep:
         s.add_issue(PICK, labels=[LABEL] if starts == "merging" else [])
         s.add_issue(NEWER, labels=[LABEL])  # a later follow-up, which this merge never starts
         self.held = False  # whether the owner's reply was "merge, hold #9"
+        self.spelling = PR  # how this run types the pull request, which a rerun may type differently
         self.stop: str | None = None  # where the next run stops: after the merge, during the pull, or after the start
         self.merges = 0  # `gh pr merge` calls, across every run
 
@@ -198,7 +199,7 @@ class MergeStep:
         m = self.merge_side
         m.state["log"] = []
         m.state_path.write_text(json.dumps(m.state), encoding="utf-8")
-        argv = ["--pr", PR, "--contract", CONTRACT, *extra]
+        argv = ["--pr", self.spelling, "--contract", CONTRACT, *extra]
 
         def run(cmd: list[str], cwd=None, timeout=None) -> subprocess.CompletedProcess:
             out = merge_tests.fake_run(cmd, cwd, timeout)
@@ -222,17 +223,18 @@ class MergeStep:
                 self.git.land()
         return code, stdout.getvalue()
 
-    def gh(self, *args: str):
-        """One gh call against the issues' fake, as the step makes it, and the JSON it prints."""
-        s = self.start_side
-        s.gh_path.write_text(json.dumps(s.gh), encoding="utf-8")
+    def link(self) -> str:
+        """`gh pr view <N> --repo <owner>/<repo> --json url --jq .url`, against the pull request's fake."""
+        m = self.merge_side
+        repo, number = self.spelling.split("#")
+        m.state_path.write_text(json.dumps(m.state), encoding="utf-8")
         out = io.StringIO()
-        with mock.patch.dict(os.environ, {"FAKE_GH_STATE": str(s.gh_path)}), contextlib.redirect_stdout(out):
-            code = start_tests.fake_gh.main(list(args))
-        s.gh = json.loads(s.gh_path.read_text(encoding="utf-8"))
+        with mock.patch.dict(os.environ, {"FAKE_GH_STATE": str(m.state_path)}), contextlib.redirect_stdout(out):
+            code = merge_tests.fake_gh.main(["pr", "view", number, "--repo", repo, "--json", "url", "--jq", ".url"])
+        m.state = json.loads(m.state_path.read_text(encoding="utf-8"))
         if code != 0:
-            raise AssertionError(f"fake gh {args} failed")
-        return json.loads(out.getvalue())
+            raise AssertionError("fake gh pr view failed")
+        return out.getvalue().strip()
 
     def orca(self, *args: str) -> None:
         s = self.start_side
@@ -251,17 +253,11 @@ class MergeStep:
             if self.held:
                 run.started = "nothing: the owner held #9"
                 return
-            oldest = self.gh("issue", "list", "--repo", REPO, "--label", LABEL, "--state", "open",
-                             "--search", "sort:created-asc", "--limit", "1", "--json", "number,title")
-            if oldest and oldest[0]["number"] < 9:
-                run.started = f"nothing: the queue changed, and #{oldest[0]['number']} is older than #9"
-                return
             role, claim = "implementer", True
         else:
-            issue = self.gh("api", f"repos/{REPO}/issues/9")
-            role, claim = ("implementer" if APPROVED in (issue.get("body") or "") else "coordinator"), False
+            role, claim = "coordinator", False  # the block's line says "Needs you to scope it"
         s.prompt.write_text(f"Run the {role} skill for https://github.com/{REPO}/issues/9\n", encoding="utf-8")
-        out = s.start(pick="9", role=role, topic="follow-up", from_pr=PR, claim=claim)
+        out = s.start(pick="9", role=role, topic="follow-up", from_pr=self.link(), claim=claim)
         if out.returncode == "crash":
             raise Crash("stopped inside the start command")
         lines = [line for line in out.stdout.splitlines() if not line.startswith(("next: ", "warning: "))]
@@ -368,12 +364,12 @@ class NormalMergeTests(MergeStepTestCase):
         self.assertOnce(step)
         self.assertEqual(len(step.launches()), 1)
 
-    def test_an_older_issue_labelled_since_the_report_starts_nothing(self):
+    def test_an_older_issue_labelled_since_the_report_does_not_change_the_pick(self):
         step = self.step()
         step.start_side.add_issue(OLDER, labels=[LABEL])
         run = step.run()
-        self.assertEqual(run.started, "nothing: the queue changed, and #3 is older than #9")
-        self.assertEqual((step.launches(), step.records(), step.labels(PICK)), ([], [], [LABEL]))
+        self.assertStarted(step, run, "started:")
+        self.assertEqual(step.labels(OLDER), [LABEL])
         self.assertOnce(step)
 
     def test_an_issue_the_owner_held_starts_nothing(self):
@@ -446,7 +442,7 @@ class RerunTests(MergeStepTestCase):
         self.assertEqual([r.kind for r in step.records()], ["starting"])
 
     def test_stopped_after_the_label_deletion(self):
-        # The query now finds #12, a newer issue, so only the start command can tell this merge's claim apart.
+        # #9's label is gone, so only this merge's record shows the claim was its own.
         step = self.step()
         step.start_side.crash = ("claim", "after", 1)
         again = self.twice(step, "inside the start command")
@@ -476,13 +472,68 @@ class RerunTests(MergeStepTestCase):
         again = self.twice(step, "after the start")
         self.assertStarted(step, again, "already started:")
 
+    def test_an_older_label_put_back_while_stopped_does_not_hide_this_merges_start(self):
+        # PR #86 pass 1, F3: the README tells the owner to put a claimed label back after a failed start.
+        def put_back(step: MergeStep) -> None:
+            step.start_side.add_issue(OLDER, labels=[LABEL])
+
+        after_launch = self.step()
+        after_launch.start_side.crash = ("post", "before", 2)
+        again = self.twice(after_launch, "inside the start command", between=put_back)
+        self.assertStarted(after_launch, again, "started:")
+        self.assertEqual(len(after_launch.start_side.replays()), 1)
+        after_claim = self.step()
+        after_claim.start_side.crash = ("claim", "after", 1)
+        again = self.twice(after_claim, "inside the start command", between=put_back)
+        self.assertEqual(again.start_code, 3, again)
+        self.assertIn("ask the owner", again.asks[-1])
+        for step in (after_launch, after_claim):
+            self.assertEqual(step.labels(OLDER), [LABEL])
+
+    def test_a_rerun_that_types_the_pull_request_differently_finds_this_merges_record(self):
+        # PR #86 pass 1, F2: the start command matches this merge's record by the exact spelling of --from-pr,
+        # so the step passes the link GitHub gives, however the run typed the pull request.
+        def retype(step: MergeStep) -> None:
+            step.spelling = "acme/widgets#7"
+
+        for starts, role in (("merging", "implementer"), ("next", "coordinator")):
+            with self.subTest(starts=starts):
+                step = self.step(starts)
+                step.spelling = "Acme/Widgets#7"
+                step.start_side.crash = ("post", "before", 2)
+                again = self.twice(step, "inside the start command", between=retype)
+                self.assertStarted(step, again, "started:", role=role)
+                self.assertEqual(len(step.start_side.replays()), 1)
+                self.assertEqual({r.origin for r in step.records()}, {f"pr:{PR}"})
+
 
 class ApproveHoldTests(MergeStepTestCase):
-    """PR #29's final review: a Next up pick that needed shaping, approved with "approve, hold" before the rerun."""
+    """PR #29's final review: a Next up pick that needed shaping, approved with "approve, hold" before the rerun.
+
+    The step takes the coordinator role from the Next up block, so the approval changes nothing it asks for.
+    """
 
     def approve_and_hold(self, step: MergeStep) -> None:
-        """The coordinator the first run started scopes #9, and the owner approves it with "approve, hold"."""
+        """A coordinator scopes #9, and the owner approves it with "approve, hold", which the issue records."""
         step.start_side.gh["issues"][PICK]["body"] = f"## Context\n\n- {APPROVED}\n"
+
+    def test_a_hold_given_before_this_merge_recorded_a_start_launches_nothing_more(self):
+        # PR #86 pass 1, F1: while the step is stopped after the merge, the owner says "start #9" in another
+        # session, whose coordinator scopes #9, and approves it with "approve, hold".
+        def elsewhere(step: MergeStep) -> None:
+            s = step.start_side
+            s.prompt.write_text(f"Run the coordinator skill for https://github.com/{REPO}/issues/9\n", encoding="utf-8")
+            self.assertEqual(s.start(pick="9", role="coordinator", topic="follow-up").returncode, 0)
+            self.approve_and_hold(step)
+
+        step = self.step("next")
+        step.stop = "after the merge"
+        again = self.twice(step, "after the merge", between=elsewhere)
+        self.assertEqual(again.start_code, 0, again)
+        self.assertTrue(again.started.startswith("already started: coordinator for #9"), again)
+        self.assertEqual(len(step.launches()), 1, "only the owner's coordinator runs")
+        self.assertEqual([(r.kind, r.role) for r in step.records()], [("starting", "coordinator"),
+                                                                       ("started", "coordinator")])
 
     def test_a_rerun_after_the_launch_finishes_the_coordinator_and_starts_no_implementer(self):
         step = self.step("next")

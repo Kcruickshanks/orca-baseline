@@ -3,7 +3,10 @@
 State lives in the JSON file named by FAKE_GH_STATE, which the tests build:
 
 - user: the logged-in account, which `gh api user` reports.
-- prs: "<owner>/<repo>#<N>" -> {state, head, base, merge_commit}, and for quick
+- prs: "<owner>/<repo>#<N>" -> {state, head, base, merge_commit}, served by
+  `gh pr view` with the link spelled as the key spells the repo, as GitHub
+  spells it whatever case the call used (`--jq .url` prints just the link),
+  and for quick
   mode: title, labels (names), closes (issue URLs, as closingIssuesReferences),
   commits ({sha, message}, served whole by pulls/<N>/commits, up to 250, and cut
   as GitHub's GraphQL cuts them by `gh pr view --json commits`), files (as
@@ -114,12 +117,18 @@ def pr_command(state: dict, argv: list[str]) -> int:
     if sub == "view":
         if state["fail"].pop("view_once", False):
             return fail("HTTP 502: Bad Gateway")
+        # GitHub spells the link as the repo is named, however the call spelled it.
+        named = next(k for k in state["prs"] if k.lower() == f"{opts['--repo']}#{number}".lower())
+        url = f"https://github.com/{named.replace('#', '/pull/')}"
+        if opts.get("--jq") == ".url":
+            print(url)
+            return 0
         view = {
             "state": pr["state"],
             "headRefOid": pr["head"],
             "baseRefName": pr["base"],
             "mergeCommit": {"oid": pr["merge_commit"]} if pr.get("merge_commit") else None,
-            "url": f"https://github.com/{opts['--repo']}/pull/{number}",
+            "url": url,
             "title": pr.get("title", ""),
             "labels": [{"name": n} for n in pr.get("labels", [])],
             "closingIssuesReferences": [{"url": u, "number": int(u.rsplit("/", 1)[1])} for u in pr.get("closes", [])],
