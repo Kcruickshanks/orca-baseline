@@ -884,13 +884,19 @@ def hook_group(kind: str, handler: dict) -> dict:
     return {"hooks": [handler]}
 
 
+# The command this installer writes for a hook, wherever its checkout or uv is: uv runs guard.py with no more words
+# than these, so a hook someone else wrote that only names the same script, with options of its own, isn't ours.
+OUR_HOOK = re.compile(r"""\brun(?: --[a-z-]+)* ["']?[^"']*[\\/]scripts[\\/]guard\.py["']? hook --agent """
+                      r"""(?:claude|codex|antigravity)["']?$""")
+
+
 def is_ours(handler: object) -> bool:
-    """Whether a hook runs this check, wherever its checkout or uv is."""
+    """Whether a hook is the one this installer writes, wherever its checkout or uv is."""
     if not isinstance(handler, dict):
         return False
     args = handler.get("args") if isinstance(handler.get("args"), list) else []
-    text = " ".join(str(part) for part in [handler.get("command", ""), *args])
-    return re.search(r"[\\/]scripts[\\/]guard\.py\W+hook\W+--agent\W+(?:claude|codex|antigravity)\b", text) is not None
+    text = " ".join(str(part) for part in [handler.get("command", ""), *args]).strip()
+    return OUR_HOOK.search(text) is not None
 
 
 class HookFile(NamedTuple):

@@ -177,6 +177,19 @@ class AgentHookTests(GuardInstallCase):
         self.quietly(installer.uninstall_hooks, False)
         self.assertEqual(json.loads(read(self.claude))["hooks"]["PreToolUse"], [ORCA_CLAUDE, other])
 
+    def test_a_hook_that_runs_the_same_script_its_own_way_is_left_alone(self) -> None:
+        # Review pass 2, F10: a hook naming orca-baseline's script, with words of its own, isn't the installer's.
+        other = {"hooks": [{"type": "command", "command": "python",
+                            "args": ["/x/scripts/guard.py", "hook", "--agent", "claude", "--policy", "local.json"]}]}
+        write(self.claude, json.dumps({"hooks": {"PreToolUse": [ORCA_CLAUDE, other]}}, indent=2) + "\n")
+        problems, out = self.quietly(installer.install_hooks, False)
+        self.assertEqual(problems, 0, out)
+        self.assertEqual(json.loads(read(self.claude))["hooks"]["PreToolUse"][:2], [ORCA_CLAUDE, other])
+        self.quietly(installer.uninstall_hooks, False)
+        self.assertEqual(json.loads(read(self.claude))["hooks"]["PreToolUse"], [ORCA_CLAUDE, other])
+        for handler in installer.hook_handlers("/u/uv").values():
+            self.assertTrue(installer.is_ours(handler), handler)
+
     def test_the_codex_hook_is_trusted_at_its_place_and_uninstall_restores_both_files(self) -> None:
         hooks = {"hooks": {"SessionStart": [ORCA_CODEX], "PreToolUse": [ORCA_CODEX]}}
         write(self.codex, json.dumps(hooks, indent=2) + "\n")
