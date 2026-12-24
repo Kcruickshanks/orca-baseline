@@ -6,8 +6,9 @@ Run from the repo root, with the pinned YAML parser:
 
 SkillChecks runs the checks on this checkout: each skill's frontmatter parses
 as YAML and its name matches its folder, no description contains " #", no file
-under skills/ names an agent tool or model, and talking-to-the-owner.md stays
-at or under 600 words. CheckerTests plants each defect in a throwaway tree, so
+under skills/ names an agent tool or model, talking-to-the-owner.md stays
+at or under 600 words, and keep-it-off-github.md, which also loads into every
+session, at or under 200. CheckerTests plants each defect in a throwaway tree, so
 a check that stops seeing its defect fails here instead of passing quietly.
 
 InstallerSmokeRun runs scripts/install_skills.py for real and then with
@@ -39,6 +40,7 @@ TEST_COMMAND = "uv run --no-project --with PyYAML==6.0.4 python -m unittest disc
 # The names the review's search covered, plus the backup reviewer's: rg -n -i "claude|codex|gemini|antigravity|opus|sonnet|neon|gpt" skills
 TOOL_OR_MODEL = re.compile(r"claude|codex|gemini|antigravity|opus|sonnet|neon|gpt", re.IGNORECASE)
 WORD_LIMIT = 600
+RULE_WORD_LIMIT = 200
 
 
 def skill_files(root: Path) -> list[Path]:
@@ -139,6 +141,11 @@ class SkillChecks(unittest.TestCase):
     def test_talking_to_the_owner_stays_within_its_word_limit(self) -> None:
         count = word_count(ROOT / "talking-to-the-owner.md")
         self.assertLessEqual(count, WORD_LIMIT, f"talking-to-the-owner.md has {count} words, over the limit of {WORD_LIMIT}")
+
+    def test_keep_it_off_github_stays_short(self) -> None:
+        # It loads into every session too, beside talking-to-the-owner.md.
+        count = word_count(ROOT / "keep-it-off-github.md")
+        self.assertLessEqual(count, RULE_WORD_LIMIT, f"keep-it-off-github.md has {count} words, over {RULE_WORD_LIMIT}")
 
 
 GOOD_SKILL = "---\nname: {name}\ndescription: Use to do a thing. Triggers when asked.\n---\n\n# A skill\n"
@@ -300,6 +307,13 @@ def installer_targets() -> list[Path]:
     folders = list(installer.known_folders().values())
     files = [path for (_, _, path, _) in installer.instruction_tools().values()]
     files.append(installer.codex_home() / "AGENTS.override.md")
+    # The check's hooks files, Git's global config and the Git hooks folder. Codex's config.toml isn't here,
+    # because Codex rewrites it while it runs.
+    home = Path.home()
+    files += [home / ".claude" / "settings.json", installer.codex_home() / "hooks.json", home / ".codex" / "hooks.json",
+              home / ".gemini" / "config" / "hooks.json", home / ".gitconfig", home / ".config" / "git" / "config"]
+    hooks = installer.git_hooks_folder()
+    files += [hooks] + [hooks / name for name in (*installer.GIT_FORWARDED, "pre-push")]
     links = list(installer.known_folder_links().values())
     return folders + [folder / name for folder in folders for name in skills] + files + links
 
@@ -404,13 +418,18 @@ class InstallerSmokeRun(unittest.TestCase):
             self.assertEqual(link.resolve(strict=True), (self.repo / "skills" / name).resolve(strict=True))
             self.assertIn(f"ok        shared: {link}", checked.stdout)
 
-        # The agent tools this run can't see show as skipped, in both runs.
+        # The agent tools this run can't see show as skipped, in both runs, and so does Git, which isn't on PATH.
         for line in ("skipped   claude: not installed on this machine",
                      "skipped   cursor: not installed on this machine",
                      "skipped   antigravity: not installed on this machine",
                      "skipped   claude instructions: not installed on this machine",
                      "skipped   codex instructions: not installed on this machine",
                      "skipped   antigravity instructions: not installed on this machine",
+                     "skipped   claude github rule: not installed on this machine",
+                     "skipped   claude hook: not installed on this machine",
+                     "skipped   codex hook: not installed on this machine",
+                     "skipped   antigravity hook: not installed on this machine",
+                     "skipped   git hooks: git is not on PATH",
                      "skipped   codex catalog: codex is not on PATH"):
             self.assertIn(line, installed.stdout)
             self.assertIn(line, checked.stdout)

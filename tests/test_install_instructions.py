@@ -38,7 +38,9 @@ def write(path: Path, text: str) -> None:
         f.write(text)
 
 
-class InstructionTests(unittest.TestCase):
+class InstructionCase(unittest.TestCase):
+    """A throwaway home with Claude Code and Codex installed, and a section file."""
+
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="install-instructions-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -56,6 +58,12 @@ class InstructionTests(unittest.TestCase):
             mock.patch.object(Path, "home", return_value=self.home),
             mock.patch.dict(os.environ, env, clear=True),
             mock.patch.object(installer, "SECTION", self.section),
+            # These tests cover the mechanics with one section; RuleSectionTests covers the second.
+            mock.patch.object(installer, "SECTIONS", (installer.OWNER,)),
+            # The check's hooks have their own tests, in test_install_guard.py.
+            mock.patch.object(installer, "install_guard", return_value=0),
+            mock.patch.object(installer, "uninstall_guard", return_value=0),
+            mock.patch.object(installer, "guard_report", return_value=([], [])),
             mock.patch.object(installer, "linked_worktree", return_value=(False, None)),
             mock.patch.object(installer, "orca_profiles_root", return_value=self.profiles),
             mock.patch.object(os.path, "expanduser", side_effect=self.expanduser),
@@ -80,6 +88,8 @@ class InstructionTests(unittest.TestCase):
     def import_line(self) -> str:
         return "@" + self.section.as_posix().replace(" ", "\\ ")
 
+
+class InstructionTests(InstructionCase):
     def test_install_adds_the_section_and_leaves_the_rest_of_each_file_unchanged(self) -> None:
         write(self.claude, CLAUDE_RULES)
         write(self.codex, CODEX_RULES)
@@ -422,6 +432,65 @@ class InstructionTests(unittest.TestCase):
             problems, _ = self.install(dry_run=True)
         self.assertEqual(problems, 0)
         self.assertEqual(read(self.claude), CLAUDE_RULES)
+
+
+RULE_TEXT = "# Keep it off GitHub\n\nWrite the home folder as ~.\n"
+
+
+class RuleSectionTests(InstructionCase):
+    """keep-it-off-github.md goes into the same files as the owner section, in a block of its own."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.rule = self.tmp / "checkout" / "keep-it-off-github.md"
+        write(self.rule, RULE_TEXT)
+        for patch in (mock.patch.object(installer, "RULE", self.rule),
+                      mock.patch.object(installer, "SECTIONS", installer.SECTIONS)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        installer.SECTIONS = (installer.OWNER, installer.GITHUB_RULE)
+
+    def test_each_file_gets_both_blocks_and_uninstall_removes_both(self) -> None:
+        write(self.claude, CLAUDE_RULES)
+        write(self.codex, CODEX_RULES)
+        problems, out = self.install()
+        self.assertEqual(problems, 0, out)
+        self.assertIn(f"add       claude github rule: {self.claude}", out)
+        self.assertIn(f"add       codex github rule: {self.codex}", out)
+        claude, codex = read(self.claude), read(self.codex)
+        self.assertIn("\n@" + self.rule.as_posix() + "\n", claude)  # Claude imports the rule, as it does the section.
+        self.assertIn(RULE_TEXT.strip(), codex)  # Codex gets its text.
+        self.assertIn("<!-- orca-baseline keep-it-off-github begin", codex)
+        self.assertIn((True, f"codex github rule: {self.codex} holds the current rule"), self.report())
+        self.assertIn((True, f"claude github rule: {self.claude} loads {self.rule}"), self.report())
+        # Each block is found by its own markers, so updating one leaves the other alone.
+        write(self.rule, RULE_TEXT + "- Name the variable.\n")
+        self.assertIn((False, f"codex github rule: {self.codex} holds an out-of-date copy of the rule; run the installer"),
+                      self.report())
+        self.assertIn((True, f"codex instructions: {self.codex} holds the current section"), self.report())
+        problems, out = self.install()
+        self.assertIn(f"ok        codex instructions: {self.codex}", out)
+        self.assertIn(f"update    codex github rule: {self.codex}", out)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(installer.uninstall_instructions(dry_run=False), 0)
+        self.assertEqual(read(self.claude), CLAUDE_RULES)
+        self.assertEqual(read(self.codex), CODEX_RULES)
+
+    def test_an_orca_profile_loads_the_rule_through_claudes_file(self) -> None:
+        self.install()
+        profile = self.profiles / "a" / "home" / "CLAUDE.md"
+        write(profile, "@~/.claude/CLAUDE.md\n")
+        self.assertIn((True, f"orca claude profile github rule: {profile} loads the rule through {self.claude}"),
+                      self.report())
+
+    def test_a_missing_rule_file_is_reported(self) -> None:
+        (self.home / ".codex").rmdir()
+        self.rule.unlink()
+        problems, out = self.install()
+        self.assertEqual(problems, 1, out)
+        self.assertIn(f"conflict  claude github rule: {self.claude}: the rule file {self.rule} is missing", out)
+        self.assertIn((False, f"claude github rule: the rule file {self.rule} is missing"), self.report())
 
 
 if __name__ == "__main__":
