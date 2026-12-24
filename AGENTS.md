@@ -33,8 +33,8 @@ Whoever starts a session passes its model and reasoning effort (for an Orca work
 
 | Tier | Implementer | Reviewer |
 | --- | --- | --- |
-| Routine | `claude-opus-5-5`, xhigh effort | `gpt-6.2-sol`, xhigh effort |
-| Standard | `claude-opus-5-5`, xhigh effort | `gpt-6.3-astra`, xhigh effort |
+| Routine | `claude-opus-5-6`, xhigh effort | `gpt-6.3-astra`, xhigh effort |
+| Standard | `claude-opus-5-6`, xhigh effort | `gpt-6.3-astra`, xhigh effort |
 
 Each of the implementer's and the reviewer's settings, the model and the effort, comes from the first of these that sets it:
 
@@ -44,11 +44,9 @@ Each of the implementer's and the reviewer's settings, the model and the effort,
 
 A Roles section with no tier table has its role settings treated as the standard row, and a routine issue in such a project uses them. Work with no issue uses the standard row. Raising an issue's tier expires the values approved for the old tier. A running session keeps the settings it started on; later launches for the same task use the recorded tier.
 
-On #34's code fixtures, the routine reviewer reached the verdicts of `gpt-6.2-astra`, the standard reviewer then, on 25% to 40% of the quota, but it missed subtler findings, so only routine work uses it. Almost every issue here changes workflow rules, so most are standard.
-
 **High-risk paths**, which make an issue standard whatever its size: everything under `skills/`, including the reviewer's scripts, and `scripts/install_skills.py` and `scripts/new_project.py`, because each reaches every project or machine.
 
-- **Owner / Coordinator**: the human. Sets scope, picks the next task from the agents' ranking, and decides merges, including any new documents. Agents do not self-assign work. Shapes each task into a GitHub issue with a Claude session (`claude-opus-5-5`, high effort) running `coordinator`.
+- **Owner / Coordinator**: the human. Sets scope, picks the next task from the agents' ranking, and decides merges, including any new documents. Agents do not self-assign work. Shapes each task into a GitHub issue with a Claude session (`claude-opus-5-6`, high effort) running `coordinator`.
 - **Implementer**: Claude Code running `implementer`, on its tier's row. Works one issue on a short-lived branch from `main`. One writer per task.
 - **Reviewer**: Codex running `reviewer`, on its tier's row, in a fresh session with the base and candidate revisions. Reviews the exact diff against the issue and runs the checks this file requires on the candidate. It does not help design the change it reviews.
 - **Backup reviewer**: the Antigravity CLI (Orca agent id `antigravity`) running `reviewer` on `gemini-4-neon-xhigh`, for both tiers. The model name carries its xhigh effort, so it starts with no separate effort, because Orca accepts only low, medium or high as one for Antigravity. The implementer starts it only when the tier's reviewer stops on a usage limit or can't start because of one. It keeps these settings whatever the tier, because the tier table and the values approved on an issue set only the tier's reviewer. Its one calibration so far is pass 3 of PR #68, run by hand on 2026-12-09, which approved with three non-blocking suggestions for $2.10. It runs on the owner's pay-as-you-go Gemini API key, not a subscription.

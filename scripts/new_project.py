@@ -410,8 +410,8 @@ def main() -> int:
     registered = register_in_orca(destination)
 
     print(f"\nCreated {repo} in {destination}" + (f", registered in Orca with base branch {BASE_REF}." if registered else "."))
-    print("Next: fill in '# Project specifics' and the Roles models in AGENTS.md, and the README sections,")
-    print("on a short-lived branch with a pull request.")
+    print("Next: fill in '# Project specifics', list high-risk paths and check the model defaults in AGENTS.md.")
+    print("Complete the README and submit the changes on a short-lived branch with a pull request.")
     return 0
 
 
