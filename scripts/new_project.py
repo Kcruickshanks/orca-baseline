@@ -339,7 +339,10 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if found := guard.unique(guard.findings(args.description, "the --description text")):
+    # Everything this script sends to GitHub, checked before it shows or sends any of it.
+    sent = [(args.name, "the repo's name"), (args.template or "", "the --template text"),
+            (args.description, "the --description text")]
+    if found := guard.unique([f for text, where in sent for f in guard.findings(text, where)]):
         sys.exit(f"Not created: orca-baseline's check found {'; '.join(map(str, found))}, which must not reach GitHub. "
                  "Write the home folder as ~, take out each key or token, naming the variable that holds it instead, "
                  "and run this again.")

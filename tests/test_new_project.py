@@ -54,6 +54,16 @@ class DescriptionTests(unittest.TestCase):
         self.assertNotIn(TOKEN, str(stop.code))
         self.assertEqual(calls, [])
 
+    def test_a_name_or_template_holding_a_key_stops_before_github_is_called(self) -> None:
+        # Review pass 2, F12: the repo's name and its template are sent too, and a token passes the name's rules.
+        for argv in ((TOKEN, "--public"), ("my-project", "--template", f"o/{TOKEN}")):
+            with self.subTest(argv=argv):
+                stop, calls = self.run_main(*argv, "--dry-run")
+                self.assertIsNotNone(stop)
+                self.assertIn("a GitHub token", str(stop.code))
+                self.assertNotIn(TOKEN, str(stop.code))
+                self.assertEqual(calls, [])
+
     def test_a_clean_description_goes_on(self) -> None:
         stop, calls = self.run_main("my-project", "--description", "Notes, kept in ~/notes", "--dry-run")
         self.assertIsNone(stop)
