@@ -220,6 +220,25 @@ class HookTests(unittest.TestCase):
         self.assertStopped('gh issue comment 1 --body "key $GEMINI_API_KEY"', "the value of GEMINI_API_KEY", env=env)
         self.assertRuns('gh issue comment 1 --body "name the variable: GEMINI_API_KEY"', env=env)
 
+    def test_text_built_by_printf_or_set_in_a_variable_first_is_checked(self) -> None:
+        # The live check on Windows: a token built with printf, so the command never spells it out, got through.
+        for command in ("gh issue comment 9 --body \"token $(printf 'gh%s_%s' p A1b2C3A1b2C3A1b2C3A1b2C3A1b2C3A1b2C3)\"",
+                        "printf 'gh%s_%s' p A1b2C3A1b2C3A1b2C3A1b2C3A1b2C3A1b2C3 | gh issue comment 9 --body-file -",
+                        f"body='token {GITHUB_TOKEN}'; gh issue comment 9 --body \"$body\"",
+                        f"export BODY='token {GITHUB_TOKEN}' && gh issue comment 9 --body \"$BODY\"",
+                        "notes=$(cat notes.md)\ngh issue comment 9 --body \"$notes\"",
+                        "f=notes.md; gh issue comment 9 --body-file \"$f\""):
+            with self.subTest(command=command):
+                (self.tmp / "notes.md").write_text(f"token {GITHUB_TOKEN}\n", encoding="utf-8")
+                self.assertStopped(command, "a GitHub token")
+        self.assertStopped(f"$body = 'token {GITHUB_TOKEN}'\ngh issue comment 9 --body $body", "a GitHub token",
+                           tool="PowerShell")
+        self.assertStopped(f"$env:BODY='token {GITHUB_TOKEN}'; gh issue comment 9 --body \"$env:BODY\"", "a GitHub token",
+                           tool="PowerShell")
+        self.assertRuns("body='see ~/notes'; gh issue comment 9 --body \"$body\"")
+        self.assertEqual(guard.printf_text(["%s-%s|", "a", "b", "c"]), "a-b|c-|")
+        self.assertEqual(guard.printf_text(["100%% done\\n"]), "100% done\n")
+
     def test_a_command_the_hook_cant_read_is_checked_whole(self) -> None:
         self.assertStopped("gh issue comment 1 --body 'C:/Users/Pat/a", "the home folder in full")  # unclosed quote
         self.assertRuns("gh issue comment 1 --body 'unclosed")

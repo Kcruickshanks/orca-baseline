@@ -27,8 +27,9 @@ code 2 and the reason on stderr; the Antigravity CLI with {"decision": "deny"} o
 `pre-push` is Git's pre-push hook: it checks each commit a push would send, its message and the lines it adds,
 and each annotated tag's message, and exits 1 to refuse the push.
 
-What it can't see: what another program run inside the command prints, other than a file read with cat, and
-anything a script sends to GitHub itself, which is why the skills' scripts run this check too.
+It reads what cat, echo, printf and heredocs feed a command, and the variables set earlier in the same command.
+What it can't see: what any other program run inside the command prints, and anything a script sends to GitHub
+itself, which is why the skills' scripts run this check too.
 """
 
 from __future__ import annotations
@@ -740,9 +741,38 @@ def output_of(c: Simple) -> tuple[list[str], list[str]]:
     args = [w.value for w in words[1:] if not re.fullmatch(r"-{1,2}[A-Za-z]+", w.value)]
     if name in READERS:
         return ([] if args else list(c.stdin_text)), args
+    if name == "printf":
+        return [" ".join(args), printf_text(args)], []
     if name in PRINTERS:
         return [" ".join(args)], []
     return [], []
+
+
+PRINTF_SPEC = re.compile(r"%%|%[-+ #0]*\d*(?:\.\d+)?[sbqdiouxXfFeEgGc]")
+PRINTF_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "'": "'", '"': '"',
+                  "a": "", "b": "", "f": "", "v": "", "e": ""}
+
+
+def printf_text(args: list[str]) -> str:
+    """What printf prints: its format, with each % spec filled from the words after it, used again while any are left."""
+    if not args:
+        return ""
+    fmt, rest, out = args[0], list(args[1:]), []
+    while True:
+        used = 0
+
+        def fill(m: re.Match) -> str:
+            nonlocal used
+            if m.group(0) == "%%":
+                return "%"
+            used += 1
+            return rest[used - 1] if used <= len(rest) else ""
+
+        text = PRINTF_SPEC.sub(fill, fmt)
+        out.append(re.sub(r"\\(.)", lambda m: PRINTF_ESCAPES.get(m.group(1), "\\" + m.group(1)), text))
+        rest = rest[used:]
+        if not rest or not used:
+            return "".join(out)
 
 
 def printed(inner: str, dialect: str) -> tuple[list[str], list[str]]:
@@ -766,8 +796,29 @@ def without_subs(text: str, subs: list[str]) -> str:
     return text
 
 
+DECLARES = {"export", "declare", "local", "readonly", "typeset", "set-variable"}
+
+
+def assignments(c: Simple, dialect: str) -> list[tuple[str, Word]] | None:
+    """The variables a command only sets, as name=value in bash or $name = value in PowerShell; None if it does more."""
+    words = c.words
+    if dialect == "powershell" and words and words[0].value.startswith("$"):
+        if len(words) == 3 and words[1].value == "=":
+            return [(words[0].value[1:], words[2])]
+        m = re.fullmatch(r"\$([\w:]+)=(.*)", words[0].value, re.DOTALL)
+        return [(m.group(1), Word(m.group(2), words[0].start, words[0].end, words[0].subs))] if m and len(words) == 1 else None
+    if words and program(words[0]) in DECLARES:
+        words = [w for w in words[1:] if not w.value.startswith("-")]
+    if not words or not all(ASSIGNMENT.match(w.value) for w in words):
+        return None
+    return [(w.value.split("=", 1)[0], Word(w.value.split("=", 1)[1], w.start, w.end, w.subs)) for w in words]
+
+
 def plan_command(text: str, dialect: str, cwd: str, home: str, env: dict[str, str], depth: int = 0) -> Plan:
-    """Read a shell command as the hook does, and find what it would send to GitHub."""
+    """Read a shell command as the hook does, and find what it would send to GitHub.
+
+    It follows the variables the command sets, so a text set in one part and posted in another is still read.
+    """
     plan = Plan()
     try:
         cmds = commands(text, dialect)
@@ -776,8 +827,21 @@ def plan_command(text: str, dialect: str, cwd: str, home: str, env: dict[str, st
         if GH_OR_GIT.search(text):
             plan.found += findings(text, "the command", home, env)
         return plan
-    here = cwd
+    here, local = cwd, dict(env)
+
+    def scan(t: str, label: str) -> None:
+        for each in dict.fromkeys((t, expand(t, local))):
+            plan.found += findings(each, label, home, env)
+
     for k, c in enumerate(cmds):
+        if (sets := assignments(c, dialect)) is not None:
+            for name, w in sets:
+                parts = [expand(without_subs(w.value, w.subs), local)]
+                for inner in w.subs:
+                    texts, files = printed(inner, dialect)
+                    parts += texts + [read_file(resolve(expand(f, local), here, home)) or "" for f in files]
+                local[name.removeprefix("env:")] = " ".join(parts)
+            continue
         words = own_words(c.words)
         if not words:
             continue
@@ -803,14 +867,15 @@ def plan_command(text: str, dialect: str, cwd: str, home: str, env: dict[str, st
             continue
         for label, w in sent.texts:
             value, raw = without_subs(w.value, w.subs), without_subs(text[w.start:w.end], w.subs)
-            for t in dict.fromkeys((value, raw, expand(value, env))):
-                plan.found += findings(t, label, home, env)
+            for t in dict.fromkeys((value, raw)):
+                scan(t, label)
             for inner in w.subs:
                 texts, files = printed(inner, dialect)
                 for t in texts:
-                    plan.found += findings(t, label, home, env)
+                    scan(t, label)
                 sent.files += [("a file read into it", f) for f in files]
         for label, raw in sent.files:
+            raw = expand(raw, local)
             content = read_file(resolve(raw, here, home))
             if content is None:
                 content = written_by_heredoc(cmds, raw)
@@ -829,8 +894,9 @@ def plan_command(text: str, dialect: str, cwd: str, home: str, env: dict[str, st
                 fed += texts
                 files += more
             for body in fed:
-                plan.found += findings(body, "the text it reads on stdin", home, env)
+                scan(body, "the text it reads on stdin")
             for raw in files:
+                raw = expand(raw, local)
                 content = read_file(resolve(raw, here, home))
                 plan.found += findings(content or "", f"the text it reads on stdin, {re.split(r'[\\/]', raw)[-1]}",
                                        home, env)
