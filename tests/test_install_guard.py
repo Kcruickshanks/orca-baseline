@@ -165,6 +165,18 @@ class AgentHookTests(GuardInstallCase):
         self.assertEqual(groups[0], ORCA_CLAUDE)
         self.assertNotIn("/old/uv", text)
 
+    def test_a_hook_that_only_looks_like_ours_is_left_alone(self) -> None:
+        # Review F10: another tool's hook with a similar command is neither replaced nor removed.
+        other = {"hooks": [{"type": "command", "command": "python", "args": ["other-guard.py", "hook", "--agent", "claude"]}]}
+        write(self.claude, json.dumps({"hooks": {"PreToolUse": [ORCA_CLAUDE, other]}}, indent=2) + "\n")
+        problems, out = self.quietly(installer.install_hooks, False)
+        self.assertEqual(problems, 0, out)
+        groups = json.loads(read(self.claude))["hooks"]["PreToolUse"]
+        self.assertEqual(groups[:2], [ORCA_CLAUDE, other])
+        self.assertEqual(len(groups), 3)
+        self.quietly(installer.uninstall_hooks, False)
+        self.assertEqual(json.loads(read(self.claude))["hooks"]["PreToolUse"], [ORCA_CLAUDE, other])
+
     def test_the_codex_hook_is_trusted_at_its_place_and_uninstall_restores_both_files(self) -> None:
         hooks = {"hooks": {"SessionStart": [ORCA_CODEX], "PreToolUse": [ORCA_CODEX]}}
         write(self.codex, json.dumps(hooks, indent=2) + "\n")
@@ -325,6 +337,29 @@ class GitHookTests(GuardInstallCase):
             result = self.git("push", "-q", str(remote), "HEAD:refs/heads/main", cwd=repo)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the home folder in full, in commit", result.stderr)
+
+    def test_a_file_in_the_folder_this_installer_didnt_write_is_kept(self) -> None:
+        # Review F10: the installer neither writes over nor removes a hook it didn't write.
+        mine = installer.git_hooks_folder() / "pre-push"
+        write(mine, "#!/bin/sh\necho my own check\n")
+        problems, out = self.quietly(installer.install_git_hooks, False)
+        self.assertEqual(problems, 1, out)
+        self.assertIn("pre-push wasn't written by this installer", out)
+        self.assertEqual(read(mine), "#!/bin/sh\necho my own check\n")
+        self.assertIsNone(installer.global_hooks_path())
+        self.quietly(installer.uninstall_git_hooks, False)
+        self.assertEqual(read(mine), "#!/bin/sh\necho my own check\n")
+
+    def test_a_repositorys_hook_the_folder_cant_pass_on_is_reported(self) -> None:
+        # Review F11: a reference-transaction hook can't run under the global path, so the repository hears so.
+        self.quietly(installer.install_git_hooks, False)
+        repo = self.repo("work")
+        self.own_hook(repo, "reference-transaction")
+        result = self.commit(repo, "a.md", "one\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("this repository's own reference-transaction hook doesn't run", result.stderr)
+        clean = self.repo("clean")
+        self.assertNotIn("doesn't run", self.commit(clean, "a.md", "one\n").stderr)
 
     def test_another_global_hooks_path_is_a_conflict(self) -> None:
         self.git("config", "--global", "core.hooksPath", "~/my-hooks")

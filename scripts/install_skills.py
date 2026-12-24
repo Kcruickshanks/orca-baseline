@@ -832,7 +832,9 @@ GIT_HOOK_MARK = "# orca-baseline: install_skills.py writes this folder"
 # The hooks Git runs that the folder passes on to each repository's own. Not passed on: reference-transaction and
 # post-index-change, which Git runs so often that a hook for each would slow every command on Windows;
 # push-to-checkout and proc-receive, whose mere presence changes what Git does; and fsmonitor-watchman, which Git
-# runs only from core.fsmonitor.
+# runs only from core.fsmonitor. A repository that has one of the first four hears so from its pre-commit and
+# pre-push hooks, rather than losing it unnoticed.
+GIT_UNFORWARDED = ("reference-transaction", "post-index-change", "push-to-checkout", "proc-receive")
 GIT_FORWARDED = (
     "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit", "prepare-commit-msg",
     "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge", "pre-receive", "update",
@@ -888,7 +890,7 @@ def is_ours(handler: object) -> bool:
         return False
     args = handler.get("args") if isinstance(handler.get("args"), list) else []
     text = " ".join(str(part) for part in [handler.get("command", ""), *args])
-    return re.search(r"guard\.py\W+hook\W+--agent", text) is not None
+    return re.search(r"[\\/]scripts[\\/]guard\.py\W+hook\W+--agent\W+(?:claude|codex|antigravity)\b", text) is not None
 
 
 class HookFile(NamedTuple):
@@ -1249,6 +1251,13 @@ if [ -f "$d/commondir" ]; then
 fi
 own=$d/hooks/%s
 """
+# Said from a repository's pre-commit and pre-push hooks when it has a hook the folder can't pass on.
+WARN_UNFORWARDED = (f"for h in {' '.join(GIT_UNFORWARDED)}; do\n"
+                    '  if [ -f "$d/hooks/$h" ] && [ -x "$d/hooks/$h" ]; then\n'
+                    "    echo \"orca-baseline: this repository's own $h hook doesn't run while Git's global hooks path is "
+                    "orca-baseline's. See 'Keep paths and keys off GitHub' in orca-baseline's README.\" >&2\n"
+                    "  fi\n"
+                    "done\n")
 
 
 def git_hook_texts(uv: str) -> dict[str, str]:
@@ -1257,7 +1266,7 @@ def git_hook_texts(uv: str) -> dict[str, str]:
     texts = {}
     for name in GIT_FORWARDED:
         texts[name] = (head + "# This hook only runs the repository's own hook of this name, as Git would without the path.\n"
-                       + FIND_OWN_HOOK % name
+                       + FIND_OWN_HOOK % name + (WARN_UNFORWARDED if name == "pre-commit" else "")
                        + 'if [ -f "$own" ] && [ -x "$own" ] && ! [ "$own" -ef "$0" ]; then exec "$own" "$@"; fi\n'
                          "exit 0\n")
     uv_sh, guard_sh = sh_quote(Path(uv).as_posix()), sh_quote(GUARD.as_posix())
@@ -1275,7 +1284,7 @@ def git_hook_texts(uv: str) -> dict[str, str]:
         "fi\n"
         'if [ -n "$input" ]; then printf \'%s\\n\' "$input"; fi | "$uv" run --quiet --no-project "$guard" pre-push "$@" '
         "|| exit 1\n"
-        + FIND_OWN_HOOK % "pre-push"
+        + FIND_OWN_HOOK % "pre-push" + WARN_UNFORWARDED
         + 'if [ -f "$own" ] && [ -x "$own" ] && ! [ "$own" -ef "$0" ]; then\n'
           '  if [ -n "$input" ]; then printf \'%s\\n\' "$input"; fi | "$own" "$@"\n'
           "  exit $?\n"
@@ -1343,6 +1352,11 @@ def install_git_hooks(dry_run: bool) -> int:
             return 1
         texts = git_hook_texts(uv)
         changed, stale = folder_state(folder, texts)
+        foreign = [name for name in changed if (folder / name).exists() and not is_our_file(folder / name)]
+        if foreign:
+            print(f"conflict  {label}: {', '.join(foreign)} wasn't written by this installer, so it was left alone; move "
+                  "it out of the folder and run the installer again")
+            return 1
         if not changed and not stale:
             print(f"ok        {label}")
         else:
