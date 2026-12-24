@@ -70,7 +70,7 @@ uv run scripts/install_skills.py
 uv run scripts/install_skills.py --check
 ```
 
-Then start new agent sessions. `--check` confirms each hook is in place, runs each with a made-up key to see it stopped and with `~` to see it let through, and, in a throwaway repository, pushes a commit with a made-up key to see it refused and a clean one to see it go through and run the repository's own pre-push hook. The hooks run the check from this checkout with the `uv` the installer ran under, so after moving either, run the installer again. Until then, Git's pre-push hook refuses each push and names the fix.
+Then start new agent sessions. `--check` confirms each hook is in place, runs each with a made-up key to see it stopped and with `~` to see it let through, and, in a throwaway repository, pushes a commit with a made-up key to see it refused and a clean one to see it go through and run the repository's own pre-push hook. The hooks run the check from this checkout with the `uv` the installer ran under, so after moving either, run the installer again. Until then, Git's pre-push hook refuses each push and names the fix. While the check itself is missing, each agent's shell commands are stopped too, with uv's error naming the file. The same happens if this checkout is switched to a commit without `scripts/guard.py`, so before checking out such a commit here, run `--uninstall`.
 
 The check costs a little time: each agent shell command waits about a third of a second for it, and on Windows each commit or checkout runs a few small hooks, about half a second in all. What it can't cover:
 
