@@ -571,6 +571,15 @@ class AcceptanceTests(MergeTestCase):
         posted, = self.acceptances()
         self.assertIn(f"answering {link}: {reason}. Outstanding risk:", posted["body"])
 
+    def test_a_reason_holding_a_key_is_refused_and_nothing_is_posted_or_merged(self):
+        link = self.question("standard", "2026-12-04T00:00:00Z")
+        token = "gh" + "p_" + "A1b2C3" * 6  # made up, and built here so no file holds one
+        out = self.s.merge("--accepted", HEAD, "--decision", link, "--reason", f"The token {token} still works")
+        self.assertRefused(out, "orca-baseline's check found a GitHub token, in the acceptance, line 1")
+        self.assertNotIn(token, out.stdout + out.stderr)
+        self.assertEqual(self.acceptances(), [])
+        self.assertEqual(self.s.merges(), [])
+
     def test_an_old_decision_link_rerun_after_a_raise_is_refused(self):
         old = self.question("routine", "2026-12-02T20:00:00Z")
         self.assertRefused(self.accept(old), "not " + HEAD + " at the current standard tier")

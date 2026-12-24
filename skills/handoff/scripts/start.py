@@ -71,7 +71,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "reviewer" / "scripts"))
-from common import gh_command, parse_ref, run, utf8_output  # noqa: E402
+from common import FIX_FLAGGED, flagged, gh_command, guard, parse_ref, run, utf8_output  # noqa: E402
 
 TIMEOUT = 60
 ORCA_TIMEOUT = 600  # longer than Orca's own reply timeouts, which report the operation ID
@@ -189,18 +189,10 @@ def local_path(text: object) -> Path | None:
 
 
 def scrub(text: str) -> str:
-    """Text as a record publishes it: the home folder written as ~, with either slash and as Git Bash spells a
-    Windows drive (/c/Users/...), so no record shows a full path from this computer."""
-    h = str(home()).rstrip("\\/")
-    if not re.search(r"[\\/][^\\/]", h):  # a home at a drive's or the disk's root has nothing worth hiding
-        return text
-    forms = {h, h.replace("\\", "/"), h.replace("/", "\\")}
-    drive = re.fullmatch(r"([A-Za-z]):[\\/](.+)", h)
-    if drive:
-        forms.add(f"/{drive.group(1).lower()}/" + drive.group(2).replace("\\", "/"))
-    for form in sorted(forms, key=len, reverse=True):
-        text = re.sub(re.escape(form) + r"(?![\w-])", "~", text, flags=re.IGNORECASE)
-    return text
+    """Text as a record publishes it: the home folder written as ~, in each form orca-baseline's check knows, such
+    as with either slash and as Git Bash spells a Windows drive (/c/Users/...), so no record shows a full path from
+    this computer."""
+    return guard().scrub(text, str(home()))
 
 
 def public(d: dict) -> dict:
@@ -276,7 +268,11 @@ def whoami() -> str:
 
 
 def send_body(method: str, endpoint: str, body: str) -> tuple[dict | None, str]:
-    """POST or PATCH a comment body from a file, which keeps any length and character intact: (comment, error)."""
+    """POST or PATCH a comment body from a file, which keeps any length and character intact: (comment, error).
+
+    It posts nothing that orca-baseline's check flags."""
+    if problem := flagged(body, "the record", str(home())):
+        return None, f"orca-baseline's check found {problem}, which must not reach GitHub, so nothing was posted"
     with tempfile.TemporaryDirectory(prefix="orca-start-") as folder:
         path = Path(folder) / "body.md"
         path.write_text(body, encoding="utf-8")
@@ -689,6 +685,9 @@ def start_pick(a: argparse.Namespace) -> int:
                  "branch": branch, "host": machine(), "cwd": portable(cwd), "from": origin, "orca_op": None,
                  "claim": None, "error": None, "argv": argv}
     where = issue.get("html_url") or f"{owner}/{repo}#{pick.issue}"
+    if problem := flagged(starting_body(live.data), "the Starting record", str(home())):
+        raise Refused(f"orca-baseline's check found {problem}, which must not reach GitHub; nothing was posted or "
+                      "launched", f"take it out of the prompt: {FIX_FLAGGED}")
     if prompt != written:
         print("note: the prompt names your home folder, so the agent gets it with ~ in its place, as the record "
               "on GitHub shows it")

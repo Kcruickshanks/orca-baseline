@@ -328,6 +328,26 @@ class FreshStartTests(StartTestCase):
         self.assertSafe(s)
         self.assertNoHomePath(s)
 
+    def test_a_prompt_holding_a_key_is_refused_before_anything_is_posted_or_launched(self):
+        s = self.scenario()
+        token = "gh" + "p_" + "A1b2C3" * 6  # made up, and built here so no file holds one
+        s.prompt.write_text(f"Sign in with {token} first.\n", encoding="utf-8")
+        out = s.start(claim=True)
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("not started: orca-baseline's check found a GitHub token, in the Starting record", out.stdout)
+        self.assertNotIn(token, out.stdout + out.stderr)
+        self.assertEqual((s.kinds(), s.launches()), ([], []))
+        self.assertIn(LABEL, s.labels())
+        self.assertNotIn("post", s.calls)
+
+    def test_no_record_is_sent_that_the_check_flags(self):
+        token = "gh" + "p_" + "A1b2C3" * 6
+        with mock.patch.object(start_script, "run", side_effect=AssertionError("gh was called")):
+            reply, error = start_script.send_body("POST", "repos/acme/widgets/issues/5/comments", f"Error: {token}\n")
+        self.assertIsNone(reply)
+        self.assertIn("orca-baseline's check found a GitHub token, in the record, line 1", error)
+        self.assertNotIn(token, error)
+
     def test_every_gh_call_names_its_repo(self):
         s = self.scenario()
         s.start(claim=True)
