@@ -79,11 +79,11 @@ class WhatCountsTests(unittest.TestCase):
         self.assertEqual(guard.home_forms("C:\\"), [])
         self.assertEqual(guard.home_forms("/"), [])
 
-    def test_macos_temporary_folder_is_found(self) -> None:
+    def test_macos_temporary_folder_names_no_one_so_it_isnt_found(self) -> None:
+        # It holds no user name, and the start command's tests on macOS keep their workspaces there.
         with mock.patch.dict(os.environ, {"TMPDIR": "/var/folders/x1/ab12cd34/T/"}):
-            self.assertEqual(found("a log in /private/var/folders/x1/ab12cd34/T/run.log", MAC_HOME),
-                             ["a temporary folder's full path"])
-            self.assertEqual(found("see /var/folders/x1/ab12cd34/T/run.log", MAC_HOME), ["a temporary folder's full path"])
+            self.assertEqual(found("a log in /private/var/folders/x1/ab12cd34/T/run.log", MAC_HOME), [])
+            self.assertEqual(found("see /var/folders/x1/ab12cd34/T/run.log", MAC_HOME), [])
 
     def test_each_key_format_is_found_and_never_printed(self) -> None:
         for what, key in KEYS:

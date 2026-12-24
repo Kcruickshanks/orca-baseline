@@ -8,10 +8,10 @@
     uv run guard.py pre-push [<remote> <url>]
 
 It finds, in a text: the home folder in full, in each way tools write it (C:\\Users\\<you> with either slash or
-with doubled backslashes as in JSON, Git Bash's /c/Users/<you>, macOS's /Users/<you>), macOS's per-user
-temporary folder, the common key and token formats (OpenAI, Anthropic, Google, GitHub, Slack, AWS, private keys,
-JSON web tokens, bearer tokens, Salesforce session IDs), and the exact value of each secret-looking environment
-variable, such as GEMINI_API_KEY. It names what it found and where, and never prints the secret itself.
+with doubled backslashes as in JSON, Git Bash's /c/Users/<you>, macOS's /Users/<you>), the common key and token
+formats (OpenAI, Anthropic, Google, GitHub, Slack, AWS, private keys, JSON web tokens, bearer tokens, Salesforce
+session IDs), and the exact value of each secret-looking environment variable, such as GEMINI_API_KEY. It names
+what it found and where, and never prints the secret itself.
 
 `check` reports what a text or files hold, and exits 1 if it found anything. The skills' scripts import
 `findings` and `scrub` from this file and run the same check before they post.
@@ -41,7 +41,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -81,13 +80,6 @@ def home_forms(home: str) -> list[str]:
         rest = drive.group(2)
         forms |= {f"/{drive.group(1).lower()}/{rest}", f"/{rest}", "\\" + rest.replace("/", "\\")}
     return sorted(forms, key=len, reverse=True)
-
-
-def temp_forms() -> list[str]:
-    """macOS's per-user temporary folder, /var/folders/xx/yyyy, which isn't under the home but names this machine."""
-    tmp = (os.environ.get("TMPDIR") or tempfile.gettempdir()).replace("\\", "/")
-    m = re.match(r"^(?:/private)?(/var/folders/[^/]+/[^/]+)", tmp)
-    return [f"/private{m.group(1)}", m.group(1)] if m else []
 
 
 def scrub(text: str, home: str | None = None) -> str:
@@ -156,9 +148,6 @@ def findings(text: str, where: str = "", home: str | None = None, env: dict[str,
     if forms:
         pattern = re.compile("(?:" + "|".join(re.escape(f) for f in forms) + r")(?![\w-])", re.IGNORECASE)
         hits += [(m.start(), m.end(), "the home folder in full") for m in pattern.finditer(text)]
-    for form in temp_forms():
-        hits += [(m.start(), m.end(), "a temporary folder's full path")
-                 for m in re.finditer(re.escape(form) + r"(?![\w-])", text, re.IGNORECASE)]
     for what, regex in KEYS:
         hits += [(m.start(), m.end(), what) for m in regex.finditer(text)]
     for name, value in secret_values(env):
