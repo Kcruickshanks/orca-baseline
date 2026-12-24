@@ -26,6 +26,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # Importing the installer must not write __pycache__ into the checkout, even in a dry run.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guard  # noqa: E402  (the check beside this script, which keeps full paths and keys off GitHub)
 import install_skills  # noqa: E402  (the installer beside this script)
 
 SETTINGS = [
@@ -338,6 +339,10 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if found := guard.unique(guard.findings(args.description, "the --description text")):
+        sys.exit(f"Not created: orca-baseline's check found {'; '.join(map(str, found))}, which must not reach GitHub. "
+                 "Write the home folder as ~, take out each key or token, naming the variable that holds it instead, "
+                 "and run this again.")
     if GH is None:
         sys.exit("The GitHub CLI (gh) isn't on PATH. Install it and sign in with `gh auth login`.")
     if not NAME.match(args.name) or args.name in {".", ".."}:
