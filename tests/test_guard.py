@@ -106,12 +106,14 @@ class WhatCountsTests(unittest.TestCase):
         env = {"GEMINI_API_KEY": secret, "SOME_SESSION_ID": "s3ss10n-" + "Ab12Cd34", "EDITOR_NAME": "Q7x9Lm2Pz4" + "made",
                "SSH_AUTH_SOCK": "/tmp/agent-made-up.sock", "SHORT_TOKEN": "abc", "COUNT_TOKEN": "1234567",
                "WORD_TOKEN": "disabled", "DB_PASSWORD": "correct-" + "horse-battery-staple",
-               "PIN_PASSWORD": "7392" + "0418553"}
+               "PIN_PASSWORD": "7392" + "0418553", "APP_PASSWORD": "QwErTy" + "UiOpAsDfGhJkLzXc"}
         self.assertEqual(found(f"key={secret}", env=env), ["the value of GEMINI_API_KEY"])
         self.assertEqual(found("id s3ss10n-" + "Ab12Cd34", env=env), ["the value of SOME_SESSION_ID"])
         # A passphrase of plain words, or a long number, is still the secret its name says it is.
         self.assertEqual(found("pw correct-" + "horse-battery-staple", env=env), ["the value of DB_PASSWORD"])
         self.assertEqual(found("pin 7392" + "0418553", env=env), ["the value of PIN_PASSWORD"])
+        # Review pass 2, F9: so is a single word, whatever its letters' case.
+        self.assertEqual(found("pw QwErTy" + "UiOpAsDfGhJkLzXc", env=env), ["the value of APP_PASSWORD"])
         # A variable whose name doesn't sound secret, or names a place, a short value or one word: none of them count.
         self.assertEqual(found("Q7x9Lm2Pz4" + "made /tmp/agent-made-up.sock abc 1234567 disabled", env=env), [])
         reason = guard.report(guard.findings(secret, "the text", WINDOWS_HOME, env), "this command")
@@ -172,20 +174,20 @@ class HookTests(unittest.TestCase):
         self.assertNotIn(GITHUB_TOKEN, err)
 
     def test_each_kind_of_post_is_checked(self) -> None:
-        for command in (f"gh issue create --title x --body 'C:/Users/Pat/a'",
-                        f"gh pr create --fill --body 'C:/Users/Pat/a'",
-                        f"gh pr review 3 --approve --body 'C:/Users/Pat/a'",
-                        f"gh pr merge 3 --squash --subject 'C:/Users/Pat/a'",
-                        f"gh release create v1 --notes 'C:/Users/Pat/a'",
-                        f"gh api repos/o/r/issues/1/comments -f body='C:/Users/Pat/a'",
-                        f"gh api graphql -F query='C:/Users/Pat/a'",
-                        f"git commit -m 'Fix C:/Users/Pat/a'",
-                        f"git commit -qam 'Fix C:/Users/Pat/a'",
-                        f"git tag -a v1 -m 'C:/Users/Pat/a'",
-                        f"/c/Program\\ Files/GitHub\\ CLI/gh.exe issue comment 1 --body 'C:/Users/Pat/a'",
-                        f"FOO=1 env gh issue comment 1 --body='C:/Users/Pat/a'",
-                        f"cd repo && gh issue comment 1 --body 'C:/Users/Pat/a'",
-                        f"bash -c \"gh issue comment 1 --body 'C:/Users/Pat/a'\""):
+        for command in ("gh issue create --title x --body 'C:/Users/Pat/a'",
+                        "gh pr create --fill --body 'C:/Users/Pat/a'",
+                        "gh pr review 3 --approve --body 'C:/Users/Pat/a'",
+                        "gh pr merge 3 --squash --subject 'C:/Users/Pat/a'",
+                        "gh release create v1 --notes 'C:/Users/Pat/a'",
+                        "gh api repos/o/r/issues/1/comments -f body='C:/Users/Pat/a'",
+                        "gh api graphql -F query='C:/Users/Pat/a'",
+                        "git commit -m 'Fix C:/Users/Pat/a'",
+                        "git commit -qam 'Fix C:/Users/Pat/a'",
+                        "git tag -a v1 -m 'C:/Users/Pat/a'",
+                        "/c/Program\\ Files/GitHub\\ CLI/gh.exe issue comment 1 --body 'C:/Users/Pat/a'",
+                        "FOO=1 env gh issue comment 1 --body='C:/Users/Pat/a'",
+                        "cd repo && gh issue comment 1 --body 'C:/Users/Pat/a'",
+                        "bash -c \"gh issue comment 1 --body 'C:/Users/Pat/a'\""):
             with self.subTest(command=command):
                 self.assertStopped(command, "the home folder in full")
 
@@ -281,6 +283,107 @@ class HookTests(unittest.TestCase):
         self.assertNotIn(GITHUB_TOKEN, err)
         err = self.assertStopped(f"gh issue comment 1 --body-file missing-{GITHUB_TOKEN}.md", "couldn't read")
         self.assertNotIn(GITHUB_TOKEN, err)
+
+    def test_options_anywhere_before_the_subcommand_and_gh_s_other_names_for_it(self) -> None:
+        # Review pass 2, F1: gh reads an option between the group and the subcommand too, and new is create.
+        for command in (f"gh issue -R o/r comment 1 --body '{GITHUB_TOKEN}'", "gh pr --repo o/r comment 1 -b 'C:/Users/Pat/a'",
+                        "gh issue --body 'C:/Users/Pat/a' comment 1", "gh issue new --title 'C:/Users/Pat/a'",
+                        "gh variable set NOTE --body 'C:/Users/Pat/a'", "gh repo rename 'C:/Users/Pat/a'"):
+            with self.subTest(command=command):
+                self.assertStopped(command, "orca-baseline's check stopped")
+        (self.tmp / "notes.md").write_text(f"token {GITHUB_TOKEN}\n", encoding="utf-8")
+        self.assertStopped("gh variable set NOTE < notes.md", "a GitHub token")
+        self.assertStopped("gh my-alias 1 --body 'C:/Users/Pat/a'", "isn't one of gh's own commands")
+
+    def test_commands_inside_strings_loops_and_other_shells_are_read(self) -> None:
+        # Review pass 2, F2: a here-string, a PowerShell here-string and an unquoted heredoc run their substitutions.
+        for command, tool in ((f'read -r url <<< "$(gh issue comment 1 --body \'{GITHUB_TOKEN}\')"', "Bash"),
+                              ("cat <<EOF\n$(gh issue comment 1 --body 'C:/Users/Pat/a')\nEOF", "Bash"),
+                              ("$m = @\"\nposted $(gh issue comment 1 --body 'C:\\Users\\Pat\\a')\n\"@", "PowerShell"),
+                              ("if true; then gh issue comment 1 --body 'C:/Users/Pat/a'; fi", "Bash"),
+                              ("for n in 1 2; do gh issue comment $n --body 'C:/Users/Pat/a'; done", "Bash"),
+                              ("{ gh issue comment 1 --body 'C:/Users/Pat/a'; }", "Bash"),
+                              ("eval \"gh issue comment 1 --body 'C:/Users/Pat/a'\"", "Bash"),
+                              ("Invoke-Expression \"gh issue comment 1 --body 'C:\\Users\\Pat\\a'\"", "PowerShell"),
+                              ("bash <<'EOF'\ngh issue comment 1 --body \"$HOME/a\"\nEOF", "Bash"),
+                              ("echo \"gh issue comment 1 --body 'C:/Users/Pat/a'\" | sh", "Bash"),
+                              ("G=gh; $G issue comment 1 --body 'C:/Users/Pat/a'", "Bash")):
+            with self.subTest(command=command):
+                self.assertStopped(command, "the home folder in full" if "Pat" in command or "HOME" in command
+                                   else "a GitHub token", tool=tool)
+        self.assertStopped('read -r x <<< "$(git push --no-verify origin main)"', "skips the check")
+        self.assertStopped("$m = @\"\n$(git push --no-verify)\n\"@", "skips the check", tool="PowerShell")
+        # A program that runs gh with words of its own can't be followed, so the post waits for a command of its own.
+        self.assertStopped("echo 1 | xargs -I{} gh issue comment {} --body Done", "through xargs")
+        self.assertStopped("Start-Process gh -ArgumentList 'issue comment 1 --body x'", "through start-process",
+                           tool="PowerShell")
+        for command in ("cat <<EOF\nsee ~/notes\nEOF", "echo gh issue comment 1", "brew upgrade gh git",
+                        "for n in 1 2; do gh api repos/o/r/issues/$n --jq .title; done", "gh issue comment $n --body Done"):
+            with self.subTest(command=command):
+                self.assertRuns(command)
+
+    def test_a_braced_powershell_variable_is_written_out(self) -> None:
+        # Review pass 2, F3: PowerShell keeps ${HOME} together in an unquoted word.
+        self.assertStopped("gh issue comment 1 --body ${HOME}/notes", "the home folder in full", tool="PowerShell")
+        self.assertStopped("gh issue comment 1 --body ${env:USERPROFILE}\\notes", "the home folder in full",
+                           tool="PowerShell", env={"USERPROFILE": WINDOWS_HOME})
+        self.assertRuns("gh issue comment 1 --body '${HOME}/notes'", tool="PowerShell")
+
+    def test_what_a_file_holds_is_followed_through_substitutions_and_redirects(self) -> None:
+        # Review pass 2, F4: the files written earlier count inside a substitution, and a file is followed through <,
+        # a value written from a group, and a variable that reads it.
+        (self.tmp / "body.md").write_text("A clean draft.\n", encoding="utf-8")
+        (self.tmp / "notes.md").write_text(f"token {GITHUB_TOKEN}\n", encoding="utf-8")
+        for command, tool in ((f"cat > body.md <<'EOF'\ntoken {GITHUB_TOKEN}\nEOF\nurl=$(gh issue comment 1 --body-file body.md)",
+                               "Bash"),
+                              (f"Set-Content body.md 'token {GITHUB_TOKEN}'; $u = (gh issue comment 1 --body-file body.md)",
+                               "PowerShell"),
+                              ("cat < notes.md > body.md && gh issue comment 1 --body-file body.md", "Bash"),
+                              ("Set-Content -Path body.md -Value (Get-Content notes.md -Raw); gh issue comment 1 --body-file "
+                               "body.md", "PowerShell"),
+                              ("gh issue comment 1 --body-file <(cat notes.md)", "Bash")):
+            with self.subTest(command=command):
+                self.assertStopped(command, "a GitHub token", tool=tool)
+        with (self.tmp / "big.md").open("w", encoding="utf-8") as f:
+            f.write("x" * (guard.MAX_FILE_BYTES + 10) + f"\ntoken {GITHUB_TOKEN}\n")
+        self.assertStopped("$b = Get-Content big.md -Raw; $b | gh issue comment 1 --body-file -", "larger than",
+                           tool="PowerShell")
+        self.assertStopped('b=$(cat big.md); gh issue comment 1 --body "$b"', "larger than")
+        # Writing a clean text to a file under the home folder posts the text, not the file's name.
+        draft = self.tmp / "draft.md"
+        self.assertRuns(f"Set-Content -Path '{draft}' -Value 'See ~/notes'; gh issue comment 1 --body-file '{draft}'",
+                        tool="PowerShell", home=str(self.tmp))
+
+    def test_text_the_check_cant_see_stops_the_post(self) -> None:
+        # Review pass 2, F4: what an unknown program prints, and a variable nothing in the command sets, can't be checked.
+        for command in ('gh issue comment 1 --body "$(python make_body.py)"',
+                        'x=$(python make_body.py); gh issue comment 1 --body "$x"',
+                        'gh issue comment 1 --body "$NOT_SET_HERE"',
+                        "gh issue comment 1 --body-file <(python make_body.py)",
+                        "python make_body.py | gh issue comment 1 --body-file -",
+                        'f() { gh issue comment 1 --body "$1"; }; f "$HOME/a"'):
+            with self.subTest(command=command):
+                self.assertStopped(command, "can't see")
+        self.assertStopped("Get-ChildItem | ForEach-Object { gh issue comment 1 --body $_.Name }", "can't see",
+                           tool="PowerShell")
+        self.assertRuns('body="see ~/notes"; gh issue comment 1 --body "$body"')
+        self.assertRuns('gh issue comment 1 --body "$GITHUB_REPOSITORY"', env={"GITHUB_REPOSITORY": "o/r"})
+
+    def test_a_field_name_is_checked_and_never_shown(self) -> None:
+        # Review pass 2, F5: a field's name is sent as well as its value, and it can hold a key.
+        (self.tmp / "clean.md").write_text("clean\n", encoding="utf-8")
+        for command in (f"gh api repos/o/r/issues -F '{GITHUB_TOKEN}=@missing.md'",
+                        f"gh api repos/o/r/issues -F '{GITHUB_TOKEN}=@clean.md'"):
+            with self.subTest(command=command):
+                err = self.assertStopped(command, "orca-baseline's check stopped")
+                self.assertNotIn(GITHUB_TOKEN, err)
+        big = self.tmp / f"big-{GITHUB_TOKEN}.md"
+        with big.open("w", encoding="utf-8") as f:
+            f.write("x" * (guard.MAX_FILE_BYTES + 10))
+        result = subprocess.run([sys.executable, str(ROOT / "scripts" / "guard.py"), "check", str(big)],
+                                capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn(GITHUB_TOKEN, result.stderr + result.stdout)
 
     def test_commands_that_post_nothing_run(self) -> None:
         for command in ("ls C:/Users/Pat", "gh issue view 5 --repo o/r", "gh pr checks 3 --watch",
@@ -545,27 +648,60 @@ class PushTests(unittest.TestCase):
         self.assertEqual(guard.pre_push(str(self.work), "upstream", self.lines(), WINDOWS_HOME, NO_ENV), [])
         self.assertEqual(guard.pre_push(str(self.work), str(other), self.lines(), WINDOWS_HOME, NO_ENV), [])
 
-    def test_a_commit_made_in_the_same_command_as_the_push_is_checked(self) -> None:
-        # Review F8: where Git's hook doesn't run, as with a repository's own hooks path, the agent hook reads what
-        # the commit will hold before either runs.
+    def test_a_push_waits_for_a_command_of_its_own_where_gits_hook_doesnt_run(self) -> None:
+        # Review F8 and pass 2's F8: where Git's hook doesn't run, as with a repository's own hooks path, a commit, or
+        # anything else that runs before a push in the same command, could change what it sends.
         self.commit("a.md", "clean\n")
         (self.work / "staged.md").write_text(f"token {GITHUB_TOKEN}\n", encoding="utf-8")
         self.git("add", "staged.md")
-        for command in ("git commit -m 'Add notes' && git push origin main", "git commit -qm x; git push"):
+        (self.work / "staged.md").write_text("clean now\n", encoding="utf-8")  # the index still holds the token
+        for command in ("git commit -m 'Add notes' && git push origin main", "git commit -qm x; git push",
+                        f"echo 'token {GITHUB_TOKEN}' > f.md && git add f.md && git commit -m x && git push",
+                        "./release.sh && git push origin main", "git branch side && git push origin side"):
             with self.subTest(command=command):
                 code, _, err = guard.run_hook("claude", payload(command, cwd=str(self.work)), WINDOWS_HOME, NO_ENV, None)
                 self.assertEqual(code, 2, err)
-                self.assertIn("a GitHub token, in the changes it commits, staged.md, line 1", err)
-        self.git("rm", "-q", "--cached", "staged.md")
-        command = "git add -A && git commit -m 'Add notes' && git push origin main"
-        code, _, err = guard.run_hook("claude", payload(command, cwd=str(self.work)), WINDOWS_HOME, NO_ENV, None)
-        self.assertEqual(code, 2, err)
-        self.assertIn("a GitHub token, in the changes it commits, staged.md", err)
-        (self.work / "staged.md").unlink()
+                self.assertIn("Run git push in a command of its own", err)
+        self.git("reset", "-q", "staged.md")
+        for command in ("git push origin main", "cd . && git status && git push origin main",
+                        "git push origin main && gh pr create --title t --body x"):
+            with self.subTest(command=command):
+                self.assertEqual(guard.run_hook("claude", payload(command, cwd=str(self.work)), WINDOWS_HOME, NO_ENV,
+                                                None), (0, "", ""))
+
+    def test_a_file_added_while_merging_is_checked(self) -> None:
+        # Review pass 2, F6: a merge's own files, a UTF-16 one or one whose name holds a key, are sent too.
+        self.commit("a.md", "clean\n")
         self.git("push", "-q", "--no-verify", "origin", "main")
         self.git("fetch", "-q", "origin")
-        self.assertEqual(guard.run_hook("claude", payload(command, cwd=str(self.work)), WINDOWS_HOME, NO_ENV, None),
-                         (0, "", ""))
+        self.git("checkout", "-q", "-b", "side")
+        self.commit("b.md", "side\n")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-commit", "--no-ff", "side")
+        (self.work / "log.txt").write_bytes(f"token {GITHUB_TOKEN}\r\n".encode("utf-16"))
+        (self.work / f"key-{GITHUB_TOKEN}.txt").write_text("clean\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "Merge side")
+        sha = self.git("rev-parse", "--short=7", "HEAD")
+        results = guard.pre_push(str(self.work), "origin", self.lines(), WINDOWS_HOME, NO_ENV)
+        self.assertEqual(sorted(str(f) for f in results), [f"a GitHub token, in commit {sha}, log.txt, line 1",
+                                                           f"a GitHub token, in the name of a file in commit {sha}"])
+
+    def test_a_separate_push_address_gets_every_commit_checked(self) -> None:
+        # Review pass 2, F7: what origin's fetch address has says nothing about a push address of its own.
+        self.commit("a.md", f"token {GITHUB_TOKEN}\n")
+        self.git("push", "-q", "--no-verify", "origin", "main")
+        self.git("fetch", "-q", "origin")
+        fresh = self.tmp / "fresh.git"
+        self.git("init", "-q", "--bare", str(fresh), cwd=self.tmp)
+        self.git("remote", "set-url", "--push", "origin", str(fresh))
+        self.assertEqual([f.what for f in guard.pre_push(str(self.work), "origin", self.lines(), WINDOWS_HOME, NO_ENV)],
+                         ["a GitHub token"])
+        self.assertEqual([f.what for f in guard.pre_push(str(self.work), str(fresh), self.lines(), WINDOWS_HOME, NO_ENV)],
+                         ["a GitHub token"])
+        code, _, err = guard.run_hook("claude", payload("git push origin main", cwd=str(self.work)), WINDOWS_HOME, NO_ENV,
+                                      None)
+        self.assertEqual(code, 2, err)
 
     def test_pre_push_runs_as_gits_hook(self) -> None:
         self.commit("a.md", f"token {GITHUB_TOKEN}\n")
