@@ -13,8 +13,8 @@ formats (OpenAI, Anthropic, Google, GitHub, Slack, AWS, private keys, JSON web t
 session IDs), and the exact value of each secret-looking environment variable, such as GEMINI_API_KEY. It names
 what it found and where, and never prints the secret itself.
 
-`check` reports what a text or files hold, and exits 1 if it found anything. The skills' scripts import
-`findings` and `scrub` from this file and run the same check before they post.
+`check` reports what a text or files hold, and exits 1 if it found anything. The skills' scripts and
+new_project.py import `findings` and `scrub` from this file and run the same check before they post.
 
 `hook` is an agent's pre-tool hook. It reads the tool call as JSON on stdin and stops it when a shell command
 would send flagged text to GitHub: a gh command that posts (an issue, a pull request, a comment, a review, a
@@ -24,12 +24,15 @@ such as a --body-file. For `git push` it stops --no-verify and any change to Git
 commits the push would send, unless the push runs the Git hook below. Claude Code and Codex are stopped with exit
 code 2 and the reason on stderr; the Antigravity CLI with {"decision": "deny"} on stdout.
 
-`pre-push` is Git's pre-push hook: it checks each commit a push would send, its message and the lines it adds,
-and each annotated tag's message, and exits 1 to refuse the push.
+`pre-push` is Git's pre-push hook: it checks each commit a push would send, its message, the lines it adds, the
+name of each file it adds or changes and the text of each one Git counts as binary, such as a UTF-16 file, and each
+annotated tag's message, and exits 1 to refuse the push.
 
-It reads what cat, echo, printf and heredocs feed a command, and the variables set earlier in the same command.
-What it can't see: what any other program run inside the command prints, and anything a script sends to GitHub
-itself, which is why the skills' scripts run this check too.
+It reads what the shell would send: each variable it writes out, including $HOME, a bare ~, what cat, echo, printf,
+heredocs and PowerShell strings feed a command, the files written earlier in the same command, and each command
+inside a $(...) substitution or a PowerShell assignment. Text in single quotes counts as written. What it can't see:
+what any other program run inside the command prints, and anything a script sends to GitHub itself, which is why
+the skills' scripts and new_project.py run this check too.
 """
 
 from __future__ import annotations
@@ -89,8 +92,9 @@ def scrub(text: str, home: str | None = None) -> str:
     return text
 
 
-# Each key or token format, as (what, pattern). The left boundary keeps a match from starting inside a longer word.
-B = r"(?<![A-Za-z0-9_-])"
+# Each key or token format, as (what, pattern). The left boundary keeps a match from starting inside a longer word,
+# but not after a dash, as in a file named notes-<token>.md.
+B = r"(?<![A-Za-z0-9_])"
 KEYS: list[tuple[str, re.Pattern]] = [(what, re.compile(pattern)) for what, pattern in [
     ("an Anthropic key", B + r"sk-ant-[A-Za-z0-9_-]{20,}"),
     ("an OpenAI key", B + r"sk-(?!ant-)(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}"),
@@ -106,7 +110,7 @@ KEYS: list[tuple[str, re.Pattern]] = [(what, re.compile(pattern)) for what, patt
     ("an AWS secret key", r"(?i)aws_?secret_?access_?key[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])"),
     ("a private key", r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"),
     ("a JSON web token", B + r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
-    ("a bearer token", r"(?i)\bbearer[ \t]+(?=[A-Za-z0-9._~+/-]*\d)[A-Za-z0-9._~+/-]{20,}=*"),
+    ("a bearer token", r"(?i)\bbearer[ \t]+(?:(?=[A-Za-z0-9._~+/-]*\d)[A-Za-z0-9._~+/-]{20,}|[A-Za-z0-9_~+/]{30,})=*"),
     ("a Salesforce session ID", B + r"00D[A-Za-z0-9]{12,15}![A-Za-z0-9._-]{40,}"),
 ]]
 
@@ -117,16 +121,16 @@ SECRET_NAME = re.compile(
 PLACE_NAME = re.compile(r"_(?:PATH|FILE|DIR|HOME|URL|HOST|PORT|SOCK|ENDPOINT|NAME|USER|MODE|TYPE)$", re.IGNORECASE)
 
 
-PLAIN_WORD = re.compile(r"[a-z]+(?:[-_][a-z]+)*|[A-Z]+(?:[-_][A-Z]+)*")
+PLAIN_WORD = re.compile(r"[A-Za-z]+")
 
 
 def secret_values(env: dict[str, str] | None = None) -> list[tuple[str, str]]:
-    """(name, value) of each secret-looking environment variable worth looking for: long enough, not a number, a
-    plain word such as "disabled", or a path."""
+    """(name, value) of each secret-looking environment variable worth looking for: one of at least 8 characters
+    that isn't a single word such as "disabled", or a path. A passphrase of several words, or a number, counts."""
     found = []
     for name, value in (os.environ if env is None else env).items():
         value = value.strip()
-        if not SECRET_NAME.search(name) or PLACE_NAME.search(name) or len(value) < 8 or value.isdigit():
+        if not SECRET_NAME.search(name) or PLACE_NAME.search(name) or len(value) < 8:
             continue
         if PLAIN_WORD.fullmatch(value):
             continue
@@ -139,8 +143,8 @@ def secret_values(env: dict[str, str] | None = None) -> list[tuple[str, str]]:
     return found
 
 
-def findings(text: str, where: str = "", home: str | None = None, env: dict[str, str] | None = None) -> list[Finding]:
-    """What `text` holds that must not reach GitHub, each with its line. `where` names the text, such as a file."""
+def spans(text: str, home: str | None = None, env: dict[str, str] | None = None) -> list[tuple[int, int, str]]:
+    """(start, end, what) for each stretch of `text` that must not reach GitHub, in order, none overlapping."""
     if not text:
         return []
     forms = home_forms(home if home is not None else str(Path.home()))
@@ -155,14 +159,31 @@ def findings(text: str, where: str = "", home: str | None = None, env: dict[str,
         while start != -1:
             hits.append((start, start + len(value), f"the value of {name}"))
             start = text.find(value, start + 1)
-    found: list[Finding] = []
-    taken: list[tuple[int, int]] = []
+    taken: list[tuple[int, int, str]] = []
     for start, end, what in sorted(hits, key=lambda h: (h[0], -(h[1] - h[0]))):
-        if any(s <= start < e for s, e in taken):
+        if any(s <= start < e for s, e, _ in taken):
             continue  # one finding for each stretch of text, such as a JWT after "Bearer"
-        taken.append((start, end))
-        found.append(Finding(what, where, text.count("\n", 0, start) + 1))
-    return found
+        taken.append((start, end, what))
+    return taken
+
+
+def findings(text: str, where: str = "", home: str | None = None, env: dict[str, str] | None = None) -> list[Finding]:
+    """What `text` holds that must not reach GitHub, each with its line. `where` names the text, such as a file; any
+    part of it that must not be shown, such as a file name holding a key, is hidden."""
+    found = spans(text, home, env)
+    if not found:
+        return []
+    where = hide(where, home, env)
+    return [Finding(what, where, text.count("\n", 0, start) + 1) for start, _, what in found]
+
+
+def hide(text: str, home: str | None = None, env: dict[str, str] | None = None) -> str:
+    """`text` with each part that must not reach GitHub, or be shown in a reason, written as [hidden]."""
+    out, last = [], 0
+    for start, end, _ in spans(text, home, env):
+        out += [text[last:start], "[hidden]"]
+        last = end
+    return "".join(out) + text[last:]
 
 
 def unique(found: list[Finding]) -> list[Finding]:
@@ -183,12 +204,31 @@ def report(found: list[Finding], doing: str) -> str:
 # --- reading a shell command ----------------------------------------------------------------------------------
 
 
+# A word's template is its value as the shell sees it, letter for letter: each $ the shell leaves alone, as in single
+# quotes, is LIT, and a ~ it writes out as the home folder is TILDE. expand() turns a template into what the shell
+# sends, and unmark() into the text as written.
+LIT, TILDE = "\x01", "\x02"
+
+
+def lit(text: str) -> str:
+    return text.replace("$", LIT)
+
+
+def unmark(text: str) -> str:
+    return text.replace(LIT, "$").replace(TILDE, "~")
+
+
 @dataclass
 class Word:
     value: str  # with quotes and escapes taken out; a substitution stays as written
     start: int  # its place in the command's text
     end: int
     subs: list[str] = field(default_factory=list)  # the inner text of each $(...) or backtick substitution in it
+    tmpl: str = ""  # its value as a template, the same length; "" means the same as value
+    quoted: bool = False  # it starts with a quote, as a PowerShell string does
+
+    def __post_init__(self) -> None:
+        self.tmpl = self.tmpl or self.value
 
 
 @dataclass
@@ -196,7 +236,7 @@ class Simple:
     """One simple command: its words, its redirections, and what a heredoc or here-string feeds its stdin."""
     words: list[Word] = field(default_factory=list)
     redirects: list[tuple[str, Word]] = field(default_factory=list)
-    stdin_text: list[str] = field(default_factory=list)
+    stdin_text: list[str] = field(default_factory=list)  # templates
     piped: bool = False  # its stdin is the output of the command before it
     start: int = 0
     end: int = 0
@@ -243,8 +283,9 @@ class Lexer:
             elif c == "\n":
                 finish()
                 self.i += 1
-                for owner, delim, strip in pending:
-                    owner.stdin_text.append(self.heredoc(delim, strip))
+                for owner, delim, strip, quoted in pending:
+                    body = self.heredoc(delim, strip)
+                    owner.stdin_text.append(lit(body) if quoted else body)
                 pending = []
             elif c == ("`" if self.ps else "\\") and self.peek(1) == "\n":
                 self.i += 2  # a line continuation
@@ -256,6 +297,8 @@ class Lexer:
                 self.i = len(self.t) if end == -1 else end + 2
             elif self.at_redirect():
                 self.redirect(cur, pending)
+            elif self.ps and c == "(" and cur.words:
+                cur.words.append(self.word())  # a group as a word, as in gh pr create --body (Get-Content body.md)
             elif c in separators:
                 two = c + self.peek(1)
                 if c == ")" and until_paren and depth == 0:
@@ -284,7 +327,7 @@ class Lexer:
         finish()
         if until_paren:
             raise ParseError("a $( isn't closed")
-        for owner, _, _ in pending:
+        for owner, *_ in pending:
             owner.stdin_text.append("")
         return cmds
 
@@ -308,9 +351,10 @@ class Lexer:
             return
         target = self.word()
         if op == "<<<":
-            cur.stdin_text.append(target.value)
+            cur.stdin_text.append(target.tmpl)
         elif op in ("<<", "<<-"):
-            pending.append((cur, target.value, op == "<<-"))
+            quoted = any(ch in self.t[target.start:target.end] for ch in "'\"\\")
+            pending.append((cur, target.value, op == "<<-", quoted))
         else:
             cur.redirects.append((op, target))
 
@@ -333,7 +377,7 @@ class Lexer:
         return c in "&()<>"
 
     def word(self) -> Word:
-        start, out, subs = self.i, [], []
+        start, out, tm, subs = self.i, [], [], []
         if self.ps and self.peek() == "@" and self.peek(1) in "\"'":
             line_end = self.t.find("\n", self.i)
             if line_end != -1 and not self.t[self.i + 2:line_end].strip():
@@ -342,27 +386,47 @@ class Lexer:
                 if close == -1:
                     raise ParseError("a here-string isn't closed")
                 self.i = close + 3
-                return Word(self.t[line_end + 1:close].rstrip("\r"), start, self.i, subs)
+                body = self.t[line_end + 1:close].rstrip("\r")
+                return Word(body, start, self.i, subs, body if q == '"' else lit(body), True)
+        quoted = self.peek() in "'\""
+
+        def add(text: str, template: str | None = None) -> None:
+            out.append(text)
+            tm.append(text if template is None else template)
+
         while self.i < len(self.t):
             c = self.peek()
             if c == "$" and self.peek(1) == "(":
-                out.append(self.substitution(subs))
+                add(self.substitution(subs))
+            elif self.ps and c == "(" and not out:
+                add(self.substitution(subs, 1))
             elif self.ends_word(c):
                 break
             elif c == "'":
-                out.append(self.single_quoted())
+                s = self.single_quoted()
+                add(s, lit(s))
             elif c == '"':
                 self.i += 1
-                out.append(self.double_quoted(subs))
+                add(*self.double_quoted(subs))
             elif c == ("`" if self.ps else "\\"):
-                out.append(self.peek(1))
+                add(self.peek(1), lit(self.peek(1)))
                 self.i += 2
             elif c == "`":
-                out.append(self.backticks(subs))
-            else:
-                out.append(c)
+                add(self.backticks(subs))
+            elif c == "~" and self.tilde_expands("".join(out)):
+                # bash writes out ~, at a word's start or after an assignment's =, as the home folder, and newer
+                # PowerShell does the same for a program's words
+                add("~", TILDE)
                 self.i += 1
-        return Word("".join(out), start, self.i, subs)
+            else:
+                add(c)
+                self.i += 1
+        return Word("".join(out), start, self.i, subs, "".join(tm), quoted)
+
+    def tilde_expands(self, before: str) -> bool:
+        nxt = self.peek(1)
+        return (before == "" or re.fullmatch(r"[A-Za-z_]\w*=", before) is not None) and (nxt == "/" or self.ends_word(nxt)
+                                                                                         or nxt == "")
 
     def single_quoted(self) -> str:
         out = []
@@ -375,37 +439,47 @@ class Lexer:
             if not (self.ps and self.peek() == "'"):
                 return "'".join(out)
 
-    def double_quoted(self, subs: list[str]) -> str:
-        out = []
+    def double_quoted(self, subs: list[str]) -> tuple[str, str]:
+        """The quoted text, and its template: the shell writes out each $ in double quotes but an escaped one."""
+        out, tm = [], []
         esc = "`" if self.ps else "\\"
         while self.i < len(self.t):
             c = self.peek()
             if c == '"':
                 if self.ps and self.peek(1) == '"':
                     out.append('"')
+                    tm.append('"')
                     self.i += 2
                     continue
                 self.i += 1
-                return "".join(out)
+                return "".join(out), "".join(tm)
             if c == esc and self.i + 1 < len(self.t):
                 nxt = self.peek(1)
-                out.append(nxt if self.ps or nxt in '\\"$`' else ("" if nxt == "\n" else c + nxt))
+                s = nxt if self.ps or nxt in '\\"$`' else ("" if nxt == "\n" else c + nxt)
+                out.append(s)
+                tm.append(lit(s))
                 self.i += 2
             elif c == "$" and self.peek(1) == "(":
-                out.append(self.substitution(subs))
+                s = self.substitution(subs)
+                out.append(s)
+                tm.append(s)
             elif c == "`" and not self.ps:
-                out.append(self.backticks(subs))
+                s = self.backticks(subs)
+                out.append(s)
+                tm.append(s)
             else:
                 out.append(c)
+                tm.append(c)
                 self.i += 1
         raise ParseError('a " isn\'t closed')
 
-    def substitution(self, subs: list[str]) -> str:
+    def substitution(self, subs: list[str], opener: int = 2) -> str:
+        """A $(...) substitution, or with `opener` 1 a PowerShell (...) group, whose commands run first."""
         start = self.i
-        inner = Lexer(self.t, self.dialect, self.i + 2)
+        inner = Lexer(self.t, self.dialect, self.i + opener)
         inner.parse(until_paren=True)
         self.i = inner.i + 1
-        subs.append(self.t[start + 2:self.i - 1])
+        subs.append(self.t[start + opener:self.i - 1])
         return self.t[start:self.i]
 
     def backticks(self, subs: list[str]) -> str:
@@ -465,21 +539,32 @@ def own_words(words: list[Word]) -> list[Word]:
 
 
 def take(words: list[Word], i: int, names: set[str]) -> tuple[Word | None, str, int]:
-    """If words[i] is one of these options: (the word holding its value, the value, words used); else (None, "", 0).
+    """If words[i] is one of these options: (the word holding its value, the value's template, words used); else
+    (None, "", 0).
 
     A long option takes `--name value` or `--name=value`; a short one also takes `-nvalue`.
     """
-    w = words[i].value
+    w, tm = words[i].value, words[i].tmpl
     for name in names:
         if w == name:
             if i + 1 < len(words):
-                return words[i + 1], words[i + 1].value, 2
+                return words[i + 1], words[i + 1].tmpl, 2
             return words[i], "", 1
         if name.startswith("--") and w.startswith(name + "="):
-            return words[i], w[len(name) + 1:], 1
+            return words[i], tm[len(name) + 1:], 1
         if not name.startswith("--") and w.startswith(name) and len(w) > len(name) and not w.startswith("--"):
-            return words[i], w[len(name):], 1
+            return words[i], tm[len(name):], 1
     return None, "", 0
+
+
+OPTION = re.compile(r"--[A-Za-z][\w-]*(?==|\Z)|-[A-Za-z]")
+
+
+def option_name(word: str) -> str | None:
+    """The option a word gives, such as --body for --body=x or -b for -bx, or None for text that only starts with a
+    dash, such as a Markdown list item. A name never holds the option's value, so a reason can show it."""
+    m = OPTION.match(word)
+    return m.group(0) if m else None
 
 
 # gh's commands that post text, by group and subcommand; "*" is every subcommand.
@@ -505,6 +590,10 @@ GH_VALUE_FLAGS = {
 
 
 def gh_sent(words: list[Word]) -> Sent | None:
+    i = 1
+    while i < len(words) and option_name(words[i].value):  # options before the command, as in gh -R o/r issue comment
+        i += 2 if words[i].value in ("-R", "--repo") else 1
+    words = [words[0], *words[i:]]
     if len(words) < 2:
         return None
     group = words[1].value
@@ -519,6 +608,7 @@ def gh_sent(words: list[Word]) -> Sent | None:
             w, value, n = take(rest, i, {"--field", "-F"})
             if n:
                 key, _, data = value.partition("=")
+                key = key if re.fullmatch(r"[\w.\[\]-]{1,40}", key) else "field"
                 if data == "@-":
                     sent.stdin = True
                 elif data.startswith("@"):
@@ -560,8 +650,8 @@ def gh_sent(words: list[Word]) -> Sent | None:
                 i += n
                 continue
         w = rest[i]
-        if w.value.startswith("-") and w.value != "-":
-            label = f"the {w.value.split('=', 1)[0]} text"
+        if name := option_name(w.value):
+            label = f"the {name} text"
             sent.texts.append((label, w))
             if w.value in GH_VALUE_FLAGS.get(group, ()) and i + 1 < len(rest):
                 sent.texts.append((label, rest[i + 1]))
@@ -576,7 +666,7 @@ def gh_sent(words: list[Word]) -> Sent | None:
             if w.value == "-":
                 sent.stdin = True
             else:
-                sent.files.append(("a file it uploads", w.value.split("#", 1)[0]))
+                sent.files.append(("a file it uploads", w.tmpl.split("#", 1)[0]))
         else:
             sent.texts.append((label, w))
     return sent
@@ -586,20 +676,31 @@ GIT_OPTION_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--e
                      "--super-prefix"}
 
 
-def git_sent(words: list[Word], all_words: list[Word]) -> Sent | None:
-    i, sent = 1, Sent()
+def git_sub(words: list[Word]) -> tuple[str, list[Word], str | None]:
+    """git's subcommand, the words after it, and the folder from any -C, as in git -C repo commit -m x."""
+    i, git_dir = 1, None
     while i < len(words) and words[i].value.startswith("-"):
         v = words[i].value
         if v in GIT_OPTION_VALUES and i + 1 < len(words):
             if v == "-C":
-                sent.git_dir = words[i + 1].value if sent.git_dir is None else os.path.join(sent.git_dir,
-                                                                                            words[i + 1].value)
+                git_dir = words[i + 1].value if git_dir is None else os.path.join(git_dir, words[i + 1].value)
             i += 2
         else:
             i += 1
     if i >= len(words):
+        return "", [], git_dir
+    return words[i].value, words[i + 1:], git_dir
+
+
+# The git commands that make commits, so a push in the same command line sends what they commit.
+COMMIT_MAKERS = {"commit", "merge", "cherry-pick", "revert", "am", "rebase", "pull", "stash"}
+
+
+def git_sent(words: list[Word], all_words: list[Word]) -> Sent | None:
+    sub, rest, git_dir = git_sub(words)
+    sent = Sent(git_dir=git_dir)
+    if not sub:
         return None
-    sub, rest = words[i].value, words[i + 1:]
     if sub == "push":
         sent.push = [w.value for w in rest]
         if any(is_no_verify(w.value) for w in rest):
@@ -635,9 +736,9 @@ def git_sent(words: list[Word], all_words: list[Word]) -> Sent | None:
                 if flags[k] in "mF":
                     attached = flags[k + 1:]
                     if attached:
-                        value, holder = attached, rest[j]
+                        value, holder = rest[j].tmpl[len(rest[j].value) - len(attached):], rest[j]
                     elif j + 1 < len(rest):
-                        value, holder, took = rest[j + 1].value, rest[j + 1], 2
+                        value, holder, took = rest[j + 1].tmpl, rest[j + 1], 2
                     else:
                         value, holder = "", rest[j]
                     if flags[k] == "m":
@@ -665,11 +766,13 @@ class Plan:
     found: list[Finding] = field(default_factory=list)
     blocked: list[str] = field(default_factory=list)
     pushes: list[tuple[str, list[str]]] = field(default_factory=list)  # (repo folder, the words after push)
+    commits: set[str] = field(default_factory=set)  # the repo folders it makes commits in, as with git commit
 
     def add(self, other: Plan) -> None:
         self.found += other.found
         self.blocked += other.blocked
         self.pushes += other.pushes
+        self.commits |= other.commits
 
 
 def resolve(path: str, cwd: str, home: str) -> Path:
@@ -682,59 +785,96 @@ def resolve(path: str, cwd: str, home: str) -> Path:
     return Path(p) if os.path.isabs(p) or re.match(r"[A-Za-z]:[\\/]", p) else Path(cwd) / p
 
 
+def same_file(a: Path, b: Path) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
 def expand(text: str, env: dict[str, str]) -> str:
-    """`text` with each environment variable it names written out, as the shell would send it."""
+    """A template, or any text, with each variable it names and each TILDE written out, as the shell sends it."""
     lookup = {k.upper(): v for k, v in env.items()} if WINDOWS else env
 
     def value(m: re.Match) -> str:
         name = next(g for g in m.groups() if g)
         return lookup.get(name.upper() if WINDOWS else name, m.group(0))
 
-    return re.sub(r"\$\{([A-Za-z_]\w*)\}|\$env:([A-Za-z_]\w*)|\$([A-Za-z_]\w*)|%([A-Za-z_]\w*)%", value, text)
+    text = text.replace(TILDE, lookup.get("HOME") or "~")
+    text = re.sub(r"\$\{(?:env:)?([A-Za-z_]\w*)\}|\$env:([A-Za-z_]\w*)|\$([A-Za-z_]\w*)|%([A-Za-z_]\w*)%", value, text)
+    return text.replace(LIT, "$")
+
+
+def decode(data: bytes) -> str | None:
+    """Bytes as text, in UTF-8 or in UTF-16 as Windows PowerShell writes it, or None for a binary file."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    head = data[:8192]
+    if b"\x00" not in head:
+        return data.decode("utf-8-sig", errors="replace")
+    pairs = len(head) // 2
+    if pairs and head[1::2].count(0) * 2 > pairs:
+        return data.decode("utf-16-le", errors="replace")
+    if pairs and head[0::2].count(0) * 2 > pairs:
+        return data.decode("utf-16-be", errors="replace")
+    return None  # a binary file, such as an image: nothing to read as text
+
+
+def read_text(path: Path) -> tuple[str | None, str]:
+    """A file's whole text, "" for a binary file, or None and why it can't be read in full."""
+    try:
+        with path.open("rb") as f:
+            data = f.read(MAX_FILE_BYTES + 1)
+    except OSError:
+        return None, "missing"
+    text = decode(data[:MAX_FILE_BYTES])
+    if text is None:
+        return "", ""
+    if len(data) > MAX_FILE_BYTES:
+        return None, "too large"
+    return text, ""
 
 
 def read_file(path: Path) -> str | None:
-    try:
-        with path.open("rb") as f:
-            data = f.read(MAX_FILE_BYTES)
-    except OSError:
-        return None
-    if b"\x00" in data[:8192]:
-        return ""  # a binary file, such as an image: nothing to read as text
-    return data.decode("utf-8", errors="replace")
-
-
-def written_by_heredoc(cmds: list[Simple], path: str) -> str | None:
-    """What a heredoc in this same command line writes to `path`, as in cat > body.md <<'EOF'."""
-    for c in cmds:
-        for op, target in c.redirects:
-            if op in (">", ">>", ">|") and target.value == path and c.stdin_text:
-                return "\n".join(c.stdin_text)
-    return None
+    return read_text(path)[0]
 
 
 READERS = {"cat", "type", "get-content", "gc"}
 PRINTERS = {"echo", "printf", "write-output", "write-host"}
+WRITERS = {"out-file", "set-content", "add-content", "tee", "tee-object", "sc", "ac"}
+APPENDS = {">>", "&>>"}
+OUT_REDIRECTS = {">", ">|", "&>", *APPENDS}
 
 
-def output_of(c: Simple) -> tuple[list[str], list[str]]:
-    """What a command prints, as far as can be seen without running it: (texts, files it prints).
+def output_of(c: Simple, dialect: str = "bash") -> tuple[list[str], list[str], bool]:
+    """What a command prints, as far as can be seen without running it: (templates, files it prints, whether that's
+    all it prints).
 
-    cat and its kin print the files they name, or their stdin; echo and printf print their words. What any other
-    program prints can't be seen, so it counts as nothing.
+    cat and its kin print the files they name, or their stdin; echo and printf print their words, and PowerShell
+    prints a lone string or variable. What any other program prints can't be seen.
     """
     words = own_words(c.words)
-    if not words:
-        return list(c.stdin_text), []
+    if not words:  # a heredoc's text, or bash's $(< file)
+        return list(c.stdin_text), [t.tmpl for op, t in c.redirects if op == "<"], True
     name = program(words[0])
-    args = [w.value for w in words[1:] if not re.fullmatch(r"-{1,2}[A-Za-z]+", w.value)]
+    args = [w.tmpl for w in words[1:] if not re.fullmatch(r"-{1,2}[A-Za-z]+", w.value)]
     if name in READERS:
-        return ([] if args else list(c.stdin_text)), args
+        return ([] if args else list(c.stdin_text)), args, True
     if name == "printf":
-        return [" ".join(args), printf_text(args)], []
+        return [" ".join(args), printf_text(args)], [], True
     if name in PRINTERS:
-        return [" ".join(args)], []
-    return [], []
+        return [" ".join(args)], [], True
+    if dialect == "powershell" and (len(words) == 1 or words[0].quoted or words[0].value.startswith("$")):
+        # a string or a variable, which PowerShell prints, or strings joined with +
+        return ["".join(w.tmpl for w in words if w.value != "+")], [], True
+    return [], [], False
+
+
+def fed_to(cmds: list[Simple], k: int, dialect: str) -> tuple[list[str], list[str], bool]:
+    """What the commands before cmds[k] in its pipeline print into it: (templates, files, whether that's all)."""
+    texts, files, known, j = [], [], True, k
+    while cmds[j].piped and j > 0:
+        j -= 1
+        t, f, kn = output_of(cmds[j], dialect)
+        texts, files, known = texts + t, files + f, known and kn
+    return texts, files, known
 
 
 PRINTF_SPEC = re.compile(r"%%|%[-+ #0]*\d*(?:\.\d+)?[sbqdiouxXfFeEgGc]")
@@ -765,14 +905,14 @@ def printf_text(args: list[str]) -> str:
 
 
 def printed(inner: str, dialect: str) -> tuple[list[str], list[str]]:
-    """What a $(...) substitution prints: (texts, files), from each command in it."""
+    """What a $(...) substitution prints: (templates, files), from each command in it."""
     try:
         cmds = commands(inner, dialect)
     except (ParseError, IndexError, RecursionError):
         return [inner], []
     texts, files = [], []
     for c in cmds:
-        t, f = output_of(c)
+        t, f, _ = output_of(c, dialect)
         texts += t
         files += f
     return texts, files
@@ -781,11 +921,17 @@ def printed(inner: str, dialect: str) -> tuple[list[str], list[str]]:
 def without_subs(text: str, subs: list[str]) -> str:
     """`text` without its substitutions, whose commands aren't sent: only what they print is."""
     for inner in subs:
-        text = text.replace(f"$({inner})", " ").replace(f"`{inner}`", " ")
+        text = text.replace(f"$({inner})", " ").replace(f"`{inner}`", " ").replace(f"({inner})", " ")
     return text
 
 
 DECLARES = {"export", "declare", "local", "readonly", "typeset", "set-variable"}
+
+
+def after_eq(w: Word, value: str) -> Word:
+    """The part of `w` that holds `value`, the text after an assignment's =, with its template."""
+    cut = len(w.value) - len(value)
+    return Word(value, w.start, w.end, w.subs, w.tmpl[cut:])
 
 
 def assignments(c: Simple, dialect: str) -> list[tuple[str, Word]] | None:
@@ -795,18 +941,33 @@ def assignments(c: Simple, dialect: str) -> list[tuple[str, Word]] | None:
         if len(words) == 3 and words[1].value == "=":
             return [(words[0].value[1:], words[2])]
         m = re.fullmatch(r"\$([\w:]+)=(.*)", words[0].value, re.DOTALL)
-        return [(m.group(1), Word(m.group(2), words[0].start, words[0].end, words[0].subs))] if m and len(words) == 1 else None
+        return [(m.group(1), after_eq(words[0], m.group(2)))] if m and len(words) == 1 else None
     if words and program(words[0]) in DECLARES:
         words = [w for w in words[1:] if not w.value.startswith("-")]
     if not words or not all(ASSIGNMENT.match(w.value) for w in words):
         return None
-    return [(w.value.split("=", 1)[0], Word(w.value.split("=", 1)[1], w.start, w.end, w.subs)) for w in words]
+    return [(w.value.split("=", 1)[0], after_eq(w, w.value.split("=", 1)[1])) for w in words]
 
 
-def plan_command(text: str, dialect: str, cwd: str, home: str, env: dict[str, str], depth: int = 0) -> Plan:
+def command_words(c: Simple, dialect: str) -> tuple[str | None, list[Word]]:
+    """The variable a PowerShell line sets to a command's output, if any, and that command's own words, as in
+    $url = gh pr create ..."""
+    words, target = c.words, None
+    if dialect == "powershell" and words and words[0].value.startswith("$"):
+        if len(words) > 2 and words[1].value == "=":
+            target, words = words[0].value[1:], words[2:]
+        elif len(words) > 1 and (m := re.fullmatch(r"\$([\w:]+)=(.+)", words[0].value, re.DOTALL)):
+            target, words = m.group(1), [after_eq(words[0], m.group(2)), *words[1:]]
+    return target, own_words(words)
+
+
+def plan_command(text: str, dialect: str, cwd: str, home: str, env: dict[str, str], depth: int = 0,
+                 local: dict[str, str] | None = None) -> Plan:
     """Read a shell command as the hook does, and find what it would send to GitHub.
 
-    It follows the variables the command sets, so a text set in one part and posted in another is still read.
+    It follows the variables the command sets, the files it writes before it sends them, and each command inside a
+    $(...) substitution, so a text set in one part and posted in another is still read. `env` is the environment,
+    whose secret-looking values count; `local` adds the variables an outer command set.
     """
     plan = Plan()
     try:
@@ -816,79 +977,151 @@ def plan_command(text: str, dialect: str, cwd: str, home: str, env: dict[str, st
         if GH_OR_GIT.search(text):
             plan.found += findings(text, "the command", home, env)
         return plan
-    here, local = cwd, dict(env)
+    here, local = cwd, dict(env if local is None else local)
+    local.setdefault("HOME", home)  # PowerShell sets $HOME even when the environment doesn't
+    local["PWD"] = here
+    heres: list[str] = []
 
     def scan(t: str, label: str) -> None:
-        for each in dict.fromkeys((t, expand(t, local))):
+        for each in dict.fromkeys((unmark(t), expand(t, local))):
             plan.found += findings(each, label, home, env)
 
+    def writes(c: Simple, path: Path, at: str) -> tuple[bool, bool]:
+        """Whether c writes the file at `path`, and whether it adds to what's there."""
+        hit = [(op, w) for op, w in c.redirects if op in OUT_REDIRECTS]
+        words = own_words(c.words)
+        if words and program(words[0]) in WRITERS:
+            append = program(words[0]) in ("add-content", "ac") or any(w.value in ("-a", "--append", "-Append")
+                                                                        for w in words)
+            hit += [(">>" if append else ">", w) for w in words[1:] if not option_name(w.value)]
+        mine = [op for op, w in hit if same_file(resolve(expand(w.tmpl, local), at, home), path)]
+        return bool(mine), any(op in APPENDS for op in mine)
+
+    def written(j: int) -> tuple[list[str], list[str], bool]:
+        c = cmds[j]
+        texts, files, known = output_of(c, dialect)
+        words = own_words(c.words)
+        if words and program(words[0]) in WRITERS:
+            texts, files, known = [w.tmpl for w in words[1:]], [], True
+        if c.piped:
+            t, f, kn = fed_to(cmds, j, dialect)
+            texts, files, known = texts + t, files + f, known and kn
+        return texts, files, known
+
+    def file_texts(raw: str, label: str, k: int) -> tuple[list[str], list[str], str | None]:
+        """What a file the command sends holds: (templates written to it earlier in this command, text already in
+        files, why it can't tell)."""
+        path = resolve(expand(raw, local), here, home)
+        shown = hide(unmark(raw), home, env)
+        tmpls, texts, keep_old, writers = [], [], True, 0
+        for j in range(k):
+            hit, append = writes(cmds[j], path, heres[j])
+            if not hit:
+                continue
+            writers, keep_old = writers + 1, keep_old and append if writers else append
+            t, f, known = written(j)
+            if not known:
+                return [], [], (f"it writes {label}, {shown}, earlier in the same command with a program whose output "
+                                "the check can't see. Write the file first, then run this in a command of its own")
+            tmpls += t
+            for name in f:
+                content, why = read_text(resolve(expand(name, local), heres[j], home))
+                if content is None:
+                    return [], [], f"it couldn't read a file written into {label}, {shown}"
+                texts.append(content)
+        if writers and not keep_old:
+            return tmpls, texts, None
+        content, why = read_text(path)
+        if content is not None:
+            texts.append(content)
+        elif why == "too large":
+            return [], [], f"{label}, {shown}, is larger than the {MAX_FILE_BYTES // 1_000_000} MB the check reads"
+        elif not writers:
+            return [], [], (f"it couldn't read {label}, {shown}, before the command runs. Write the file first, then "
+                            "run this in a command of its own")
+        return tmpls, texts, None
+
+    def check_file(raw: str, label: str, k: int) -> None:
+        tmpls, texts, problem = file_texts(raw, label, k)
+        if problem:
+            plan.blocked.append(problem)
+            return
+        where = f"{label}, {re.split(r'[\\/]', unmark(raw))[-1]}"
+        for t in tmpls:
+            scan(t, where)
+        for t in texts:
+            plan.found += findings(t, where, home, env)
+
     for k, c in enumerate(cmds):
+        heres.append(here)
+        if depth < 3:  # each command a substitution runs, as in url=$(gh pr create ...)
+            for w in [*c.words, *(t for _, t in c.redirects)]:
+                for inner in w.subs:
+                    plan.add(plan_command(inner, dialect, here, home, env, depth + 1, local))
         if (sets := assignments(c, dialect)) is not None:
             for name, w in sets:
-                parts = [expand(without_subs(w.value, w.subs), local)]
+                parts = [expand(without_subs(w.tmpl, w.subs), local)]
                 for inner in w.subs:
                     texts, files = printed(inner, dialect)
-                    parts += texts + [read_file(resolve(expand(f, local), here, home)) or "" for f in files]
+                    parts += [expand(t, local) for t in texts]
+                    for f in files:
+                        tmpls, contents, _ = file_texts(f, "a file read into a variable", k)
+                        parts += [expand(t, local) for t in tmpls] + contents
                 local[name.removeprefix("env:")] = " ".join(parts)
             continue
-        words = own_words(c.words)
+        target, words = command_words(c, dialect)
         if not words:
             continue
+        if target:
+            texts, files, _ = output_of(Simple(words=words, stdin_text=c.stdin_text), dialect)
+            parts = [expand(t, local) for t in texts]
+            for f in files:
+                tmpls, contents, _ = file_texts(f, "a file read into a variable", k)
+                parts += [expand(t, local) for t in tmpls] + contents
+            local[target.removeprefix("env:")] = " ".join(parts)
         name = program(words[0])
         if name in ("cd", "pushd", "set-location", "sl", "chdir"):
-            target = next((w.value for w in words[1:] if not w.value.startswith("-")), "")
-            if target:
-                here = str(resolve(target, here, home))
+            target_dir = next((w.tmpl for w in words[1:] if not w.value.startswith("-")), "")
+            if target_dir:
+                here = str(resolve(expand(target_dir, local), here, home))
+                local["PWD"] = here
             continue
         if name in SHELLS and depth < 3:
             for j, w in enumerate(words[1:], start=1):
                 if re.fullmatch(r"-[A-Za-z]*c|-(?i:command)|/[cC]", w.value) and j + 1 < len(words):
                     inner = " ".join(x.value for x in words[j + 1:]) if name == "cmd" else words[j + 1].value
-                    plan.add(plan_command(inner, SHELLS[name], here, home, env, depth + 1))
+                    plan.add(plan_command(inner, SHELLS[name], here, home, env, depth + 1, local))
                     break
             continue
+        repo = here
+        if name == "git":
+            sub, _, git_dir = git_sub(words)
+            repo = str(resolve(git_dir, here, home)) if git_dir else here
+            if sub in COMMIT_MAKERS:
+                plan.commits.add(repo)
         sent = gh_sent(words) if name == "gh" else git_sent(words, c.words) if name == "git" else None
         if sent is None:
             continue
         plan.blocked += sent.blocked
         if sent.push is not None:
-            plan.pushes.append((str(resolve(sent.git_dir, here, home)) if sent.git_dir else here, sent.push))
+            plan.pushes.append((repo, sent.push))
             continue
         for label, w in sent.texts:
-            value, raw = without_subs(w.value, w.subs), without_subs(text[w.start:w.end], w.subs)
-            for t in dict.fromkeys((value, raw)):
-                scan(t, label)
+            scan(without_subs(w.tmpl, w.subs), label)
+            plan.found += findings(without_subs(text[w.start:w.end], w.subs), label, home, env)
             for inner in w.subs:
                 texts, files = printed(inner, dialect)
                 for t in texts:
                     scan(t, label)
                 sent.files += [("a file read into it", f) for f in files]
         for label, raw in sent.files:
-            raw = expand(raw, local)
-            content = read_file(resolve(raw, here, home))
-            if content is None:
-                content = written_by_heredoc(cmds, raw)
-            if content is None:
-                plan.blocked.append(f"it couldn't read {label}, {raw}, before the command runs. Write the file "
-                                    "first, then run this in a command of its own")
-                continue
-            plan.found += findings(content, f"{label}, {re.split(r'[\\/]', raw)[-1]}", home, env)
+            check_file(raw, label, k)
         if sent.stdin:
-            fed, files = list(c.stdin_text), [t.value for op, t in c.redirects if op == "<"]
-            j = k
-            while cmds[j].piped and j > 0:
-                # The command before it in the pipeline prints what it reads, as far as that can be seen.
-                j -= 1
-                texts, more = output_of(cmds[j])
-                fed += texts
-                files += more
-            for body in fed:
+            fed, files, _ = fed_to(cmds, k, dialect)
+            for body in [*c.stdin_text, *fed]:
                 scan(body, "the text it reads on stdin")
-            for raw in files:
-                raw = expand(raw, local)
-                content = read_file(resolve(raw, here, home))
-                plan.found += findings(content or "", f"the text it reads on stdin, {re.split(r'[\\/]', raw)[-1]}",
-                                       home, env)
+            for raw in [*files, *(t.tmpl for op, t in c.redirects if op == "<")]:
+                check_file(raw, "the text it reads on stdin", k)
     plan.found = unique(plan.found)
     return plan
 
@@ -896,33 +1129,74 @@ def plan_command(text: str, dialect: str, cwd: str, home: str, env: dict[str, st
 # --- the commits a push sends ---------------------------------------------------------------------------------
 
 ZERO = re.compile(r"0+")
+MAX_UNTRACKED = 500
 
 
 def git(repo: str, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=TIMEOUT)
+                          errors="replace", timeout=TIMEOUT, input="")
+
+
+def git_bytes(repo: str, *args: str) -> bytes | None:
+    out = subprocess.run(["git", "-C", repo, *args], capture_output=True, timeout=TIMEOUT, input=b"")
+    return out.stdout if out.returncode == 0 else None
+
+
+def failed(out: subprocess.CompletedProcess, what: str) -> RuntimeError:
+    return RuntimeError(f"{what} failed: {(out.stderr.strip().splitlines() or ['no message'])[0]}")
+
+
+def name_findings(path: str, where: str, home: str, env: dict[str, str]) -> list[Finding]:
+    """What a file's name holds, reported without the name."""
+    return [Finding(what, where) for _, _, what in spans(path, home, env)]
 
 
 def scan_commits(repo: str, revs: list[str], exclude: list[str], home: str, env: dict[str, str]) -> list[Finding]:
-    """Each commit reachable from `revs` but not from `exclude`: its message and every line it adds."""
+    """Each commit reachable from `revs` but not from `exclude`: its message, every line it adds, the name of each
+    file it adds or changes, and the text of each such file Git counts as binary, such as one in UTF-16."""
     if not revs:
         return []
-    out = git(repo, "log", "--no-color", "--no-ext-diff", "--no-textconv", "-p", "--cc", "--format=%x1e%H%x1f%B%x1f",
-              *revs, "--not", *exclude, "--")
+    picked = [*revs, "--not", *exclude, "--"]
+    out = git(repo, "-c", "core.quotePath=false", "log", "--no-color", "--no-ext-diff", "--no-textconv", "-p", "--cc",
+              "--format=%x1e%H%x1f%B%x1f", *picked)
     if out.returncode != 0:
-        raise RuntimeError(f"git log failed: {(out.stderr.strip().splitlines() or ['no message'])[0]}")
+        raise failed(out, "git log")
     found: list[Finding] = []
     for record in out.stdout.split("\x1e")[1:]:
         sha, _, rest = record.partition("\x1f")
         message, _, diff = rest.partition("\x1f")
         short = sha.strip()[:7]
         found += findings(message, f"commit {short}'s message", home, env)
-        found += scan_diff(diff, short, home, env)
+        found += scan_diff(diff, f"commit {short}", home, env)
+    out = git(repo, "log", "--no-renames", "--diff-filter=d", "--numstat", "-z", "--format=%x1e%H", *picked)
+    if out.returncode != 0:
+        raise failed(out, "git log")
+    for record in out.stdout.split("\x1e")[1:]:
+        sha, _, rest = record.partition("\0")
+        sha = sha.strip()
+        for added, path in numstat(rest):
+            found += name_findings(path, f"the name of a file in commit {sha[:7]}", home, env)
+            if added == "-":
+                data = git_bytes(repo, "cat-file", "blob", f"{sha}:{path}")
+                text = decode(data) if data is not None else None
+                if text:
+                    found += findings(text, f"commit {sha[:7]}, {path}", home, env)
     return found
 
 
-def scan_diff(diff: str, short: str, home: str, env: dict[str, str]) -> list[Finding]:
-    """The findings in the lines a commit's diff adds, each with its file and its line in the new file."""
+def numstat(rest: str) -> list[tuple[str, str]]:
+    """(lines added, or "-" for a binary file, path) from git's --numstat -z output."""
+    rows = []
+    for entry in rest.split("\0"):
+        parts = entry.lstrip("\n").split("\t", 2)
+        if len(parts) == 3 and parts[2]:
+            rows.append((parts[0], parts[2]))
+    return rows
+
+
+def scan_diff(diff: str, where: str, home: str, env: dict[str, str]) -> list[Finding]:
+    """The findings in the lines a diff adds, each with its file and its line in the new file. `where` names what
+    the diff belongs to, such as a commit."""
     found: list[Finding] = []
     path, line, width, header = "", 0, 1, True
     added: list[tuple[int, str]] = []
@@ -930,7 +1204,7 @@ def scan_diff(diff: str, short: str, home: str, env: dict[str, str]) -> list[Fin
     def flush() -> None:
         if added and path:
             for f in findings("\n".join(t for _, t in added), "", home, env):
-                found.append(Finding(f.what, f"commit {short}, {path}", added[f.line - 1][0]))
+                found.append(Finding(f.what, f"{where}, {hide(path, home, env)}", added[f.line - 1][0]))
         added.clear()
 
     for row in diff.split("\n"):
@@ -961,9 +1235,38 @@ def scan_tag(repo: str, sha: str, home: str, env: dict[str, str]) -> list[Findin
     return findings(body.split("\n\n", 1)[1] if "\n\n" in body else "", f"tag {sha[:7]}'s message", home, env)
 
 
+def remote_name(repo: str, remote: str) -> str | None:
+    """The configured remote a push goes to, given its name or its address, or None for an address no remote has."""
+    names = git(repo, "remote").stdout.split()
+    if remote in names:
+        return remote
+    for name in names:
+        urls = git(repo, "remote", "get-url", "--all", name).stdout.split()
+        urls += git(repo, "remote", "get-url", "--push", "--all", name).stdout.split()
+        if remote and remote in urls:
+            return name
+    return None
+
+
+def known_to(repo: str, remote: str) -> list[str]:
+    """What the destination already has, to leave out: its remote-tracking branches, or nothing for a new address."""
+    name = remote_name(repo, remote)
+    return [f"--remotes={name}"] if name else []
+
+
+def default_remote(repo: str) -> str:
+    """The remote a bare `git push` goes to."""
+    branch = git(repo, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
+    for key in (f"branch.{branch}.pushRemote", "remote.pushDefault", f"branch.{branch}.remote"):
+        value = git(repo, "config", "--get", key).stdout.strip() if branch or "branch." not in key else ""
+        if value:
+            return value
+    return "origin"
+
+
 def pre_push(repo: str, remote: str, lines: list[str], home: str, env: dict[str, str]) -> list[Finding]:
     """What a push sends, from the lines Git gives its pre-push hook: <local ref> <sha> <remote ref> <sha>."""
-    exclude = [f"--remotes={remote}"] if remote in git(repo, "remote").stdout.split() else ["--remotes"]
+    exclude = known_to(repo, remote)
     found: list[Finding] = []
     for row in lines:
         parts = row.split()
@@ -996,8 +1299,7 @@ def push_findings(repo: str, words: list[str], home: str, env: dict[str, str]) -
         i += 1
     if flags & {"--delete", "-d"}:
         return []
-    remote = positional[0] if positional else ""
-    exclude = [f"--remotes={remote}"] if remote in git(repo, "remote").stdout.split() else ["--remotes"]
+    exclude = known_to(repo, positional[0] if positional else default_remote(repo))
     revs = [s for s in (spec.lstrip("+").split(":", 1)[0] for spec in positional[1:]) if s]
     revs = [r for r in revs if git(repo, "rev-parse", "--verify", "--quiet", r).returncode == 0]
     found: list[Finding] = []
@@ -1010,6 +1312,37 @@ def push_findings(repo: str, words: list[str], home: str, env: dict[str, str]) -
     if not revs and not positional[1:]:
         revs = ["HEAD"]
     return unique(found + scan_commits(repo, revs, exclude, home, env))
+
+
+def uncommitted_findings(repo: str, home: str, env: dict[str, str]) -> tuple[list[Finding], list[str]]:
+    """What a commit made in the same command as a push could send, read before either runs: every change to a
+    tracked file, staged or not, and every untracked file Git doesn't ignore. (findings, reasons to stop it)"""
+    if git(repo, "rev-parse", "--git-dir").returncode != 0:
+        return [], []
+    head = git(repo, "rev-parse", "--verify", "--quiet", "HEAD")
+    base = head.stdout.strip() if head.returncode == 0 else git(repo, "hash-object", "-t", "tree", "--stdin").stdout.strip()
+    top = git(repo, "rev-parse", "--show-toplevel").stdout.strip() or repo
+    where = "the changes it commits"
+    out = git(repo, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", base, "--")
+    if out.returncode != 0:
+        raise failed(out, "git diff")
+    found = scan_diff(out.stdout, where, home, env)
+    stat = git(repo, "diff", "--no-renames", "--diff-filter=d", "--numstat", "-z", base, "--")
+    files = numstat(stat.stdout)
+    untracked = [p for p in git(repo, "ls-files", "--others", "--exclude-standard", "-z", "--full-name",
+                                ":/").stdout.split("\0") if p]
+    if len(untracked) > MAX_UNTRACKED:
+        return found, [f"it commits and pushes in one go with {len(untracked)} untracked files, more than the check "
+                       f"reads; commit first, then push in a command of its own"]
+    files += [("-", p) for p in untracked]
+    for added, path in files:
+        found += name_findings(path, f"the name of a file in {where}", home, env)
+        if added == "-":
+            text, why = read_text(Path(top) / path)
+            if why == "too large":
+                return found, [f"a file it commits is larger than the {MAX_FILE_BYTES // 1_000_000} MB the check reads"]
+            found += findings(text or "", f"{where}, {path}", home, env)
+    return found, []
 
 
 def hooks_folder() -> Path:
@@ -1092,13 +1425,17 @@ def decide(agent: str, payload: dict, home: str, env: dict[str, str], hooks: Pat
         return None
     plan = plan_command(command, dialect, cwd, home, env)
     reasons, found = list(dict.fromkeys(plan.blocked)), list(plan.found)
+    commits = {os.path.normcase(os.path.abspath(r)) for r in plan.commits}
     for repo, words in plan.pushes:
         if runs_our_hook(repo, hooks):
-            continue  # Git's pre-push hook checks this push
+            continue  # Git's pre-push hook checks this push, when it runs, after any commit before it
         try:
             found += push_findings(repo, words, home, env)
+            if os.path.normcase(os.path.abspath(repo)) in commits:
+                more, why = uncommitted_findings(repo, home, env)  # a commit made earlier in this same command
+                found, reasons = found + more, reasons + why
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
-            reasons.append(f"it couldn't check what the push sends ({e})")
+            reasons.append(f"it couldn't check what the push sends ({hide(str(e), home, env)})")
     if found:
         return report(unique(found), "this command") + "".join(f"\nAlso, {r}." for r in reasons)
     if reasons:
@@ -1120,7 +1457,8 @@ def run_hook(agent: str, stdin: str, home: str, env: dict[str, str], hooks: Path
         name, args, _ = tool_call(payload)
         if "github" not in name.lower() and not GH_OR_GIT.search("\n".join(strings(args))):
             return 0, "", ""
-        reason = f"orca-baseline's check couldn't read this command ({type(e).__name__}: {e}), so it stopped it."
+        reason = (f"orca-baseline's check couldn't read this command ({type(e).__name__}: {hide(str(e), home, env)}), "
+                  "so it stopped it.")
     if reason is None:
         return 0, "", ""
     if agent == "antigravity":
@@ -1175,8 +1513,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         found = pre_push(os.getcwd(), a.remote, stdin.splitlines(), home, env)
     except (RuntimeError, OSError, subprocess.SubprocessError) as e:
-        print(f"orca-baseline's check couldn't read what this push sends ({e}), so it refused the push.",
-              file=sys.stderr)
+        print(f"orca-baseline's check couldn't read what this push sends ({hide(str(e), home, env)}), so it refused "
+              "the push.", file=sys.stderr)
         return 1
     if found:
         print(report(found, "this push"), file=sys.stderr)
