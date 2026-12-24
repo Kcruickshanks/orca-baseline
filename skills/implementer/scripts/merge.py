@@ -81,7 +81,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "reviewer" / "scripts"))
-from common import gh_command, label, parse_ref, run, utf8_output  # noqa: E402
+from common import FIX_FLAGGED, flagged, gh_command, label, parse_ref, run, utf8_output  # noqa: E402
 
 TIMEOUT = 60
 MERGE_TIMEOUT = 120
@@ -595,6 +595,9 @@ def accept(pr: Key, commit: str, v: Verdict, t: Tier, a: argparse.Namespace, log
     if found := recorded():
         print(f"acceptance: already recorded at {found}")
         return
+    if problem := flagged(text, "the acceptance"):
+        raise Refused(f"orca-baseline's check found {problem}, which must not reach GitHub, so nothing was posted",
+                      f"take it out of --reason: {FIX_FLAGGED}")
     if a.dry_run:
         print(f"dry run: would post: {text}")
         return

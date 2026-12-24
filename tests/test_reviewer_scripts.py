@@ -627,6 +627,18 @@ class DeliverTests(unittest.TestCase):
         # One check per target for an earlier copy, before posting; successful posts are never read back.
         self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["reads"], 3)
 
+    def test_a_report_holding_a_key_or_the_home_folder_is_refused_and_nothing_is_posted(self):
+        token = "gh" + "p_" + "A1b2C3" * 6  # made up, and built here so no file holds one
+        for text, what in ((f"the token {token} works", "a GitHub token"),
+                           (f"the log is in {Path.home() / 'run.log'}", "the home folder in full")):
+            with self.subTest(what=what):
+                self.report.write_text(f"Verdict: APPROVE\nSummary: {text}.\n", encoding="utf-8")
+                r = self.deliver("ok", "--pr", "acme/widgets#7", "--issue", "acme/widgets#35")
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn(f"orca-baseline's check found {what}, in review.md, line 2", r.stderr)
+                self.assertNotIn(token, r.stdout + r.stderr)
+                self.assertEqual(self.posts(), [])
+
     def test_a_rerun_skips_a_target_that_already_has_the_report(self):
         self.deliver("ok", "--pr", "acme/widgets#7")
         r = self.deliver("ok", "--pr", "acme/widgets#7")

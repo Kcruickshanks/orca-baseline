@@ -64,3 +64,30 @@ def parse_ref(ref: str, default_slug: str | None) -> tuple[str, str, int]:
 
 def label(owner: str, repo: str, number: int) -> str:
     return f"{owner}/{repo}#{number}"
+
+
+def guard():
+    """orca-baseline's check for full paths, keys and tokens, scripts/guard.py in the checkout these skills are in.
+
+    Each script that posts to GitHub runs it on what it posts, because a script's own call to gh is out of reach of
+    the hooks that check an agent's commands.
+    """
+    scripts = Path(__file__).resolve().parents[3] / "scripts"
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    try:
+        import guard as module
+    except ImportError:
+        raise SystemExit(f"error: orca-baseline's check, {scripts / 'guard.py'}, is missing, so nothing was posted") from None
+    return module
+
+
+def flagged(text: str, what: str, home: str | None = None) -> str:
+    """What the check finds in `text` that must not reach GitHub, as one line naming each finding and its line but
+    never its text, or "" when there's nothing. `what` names the text, such as the report file."""
+    module = guard()
+    return "; ".join(str(f) for f in module.unique(module.findings(text, what, home)))
+
+
+FIX_FLAGGED = ("write the home folder as ~, take out each key, token or session ID, naming the variable that holds "
+               "it instead, and run this again")

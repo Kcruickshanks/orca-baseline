@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import gh_command, label, parse_ref, repo_slug, run, utf8_output  # noqa: E402
+from common import FIX_FLAGGED, flagged, gh_command, label, parse_ref, repo_slug, run, utf8_output  # noqa: E402
 
 UNKNOWN = object()  # a lookup that couldn't say either way
 
@@ -121,6 +121,10 @@ def main() -> int:
     body = a.report.read_text(encoding="utf-8")
     if not body.strip():
         print(f"error: {a.report} is empty", file=sys.stderr)
+        return 2
+    if problem := flagged(body, a.report.name):
+        print(f"error: orca-baseline's check found {problem}, which must not reach GitHub, so nothing was posted; "
+              f"{FIX_FLAGGED}", file=sys.stderr)
         return 2
     prs = [(r.rpartition("@")[0], r.rpartition("@")[2]) if "@" in r else (r, a.commit) for r in a.pr]
     unpinned = [r for r, commit in prs if not commit]
