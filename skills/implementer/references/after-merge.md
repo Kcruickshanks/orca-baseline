@@ -1,6 +1,6 @@
 # Implementer: after the owner says merge
 
-Merge only when the owner tells you to. For a quick change, follow step 4 of `quick-lane.md`, which uses only steps 3, 5 and 7 below. Otherwise, take the steps below in order.
+Merge only when the owner tells you to, in a reply or ahead of time (`report.md`, "Decided ahead of time"). For a quick change, follow step 4 of `quick-lane.md`, which uses only steps 3, 5 and 7 below. Otherwise, take the steps below in order.
 
 **If the merge step stopped partway**, such as on a usage limit, a computer that slept or restarted, or an Orca crash, run it again from its first step, here or in `quick-lane.md`, rather than from where you think it stopped, because a command can finish after its reply is lost. Each step is safe to repeat. The merge script reports a pull request that's already merged. Step 3 pulls only a clean checkout on `main`, and a second pull changes nothing. Step 4 asks for the same start each time, and the start command finishes or reports the start this merge recorded; when it can't tell whether that start launched, it stops for the owner rather than launching another.
 
@@ -18,7 +18,7 @@ Merge only when the owner tells you to. For a quick change, follow step 4 of `qu
 
    If one pull request merged and a later one didn't, tell the owner which merged.
 3. Update the permanent checkout, the first entry in `git worktree list`. If it's on `main` and `git -C <path> status --porcelain` prints nothing, run `git -C <path> pull --ff-only`. If it isn't, or the pull fails, such as on the lock file a Git command leaves when it's cut off, which `status` doesn't show, leave it and tell the owner, unless the project's AGENTS.md says what to do. Then do anything else AGENTS.md lists for after a merge.
-4. Start the issue the owner's merge reply picks, at most one per merge, with the start command in `handoff` step 5. The pull request carries either a Merging starts line or a Next up block (`report.md`). The pick and its role come from that and the owner's reply alone, never from a new ranking or the issue's state now, so every run of this step asks for the same start. Pass `--from-pr` with this pull request's link, as `gh pr view <N> --repo <owner>/<repo> --json url --jq .url` prints it. That ties the start to this merge, and GitHub spells the link the same way every time, which the start command needs to find the record this merge left.
+4. Start the issue the owner's merge reply picks, at most one per merge, with the start command in `handoff` step 5. The pull request carries either a Merging starts line or a Next up block (`report.md`). The pick and its role come from that and the owner's reply alone, never from a new ranking or the issue's state now, so every run of this step asks for the same start. If the owner decided the merge ahead of time, that decision is the reply, and unless it names a pick, start nothing. Pass `--from-pr` with this pull request's link, as `gh pr view <N> --repo <owner>/<repo> --json url --jq .url` prints it. That ties the start to this merge, and GitHub spells the link the same way every time, which the start command needs to find the record this merge left.
 
    **Merging starts.** If the owner's reply held the issue the "Merging starts" line named, start nothing. Otherwise run the start command for that issue's implementer, first with `--dry-run`. If the dry run's result line starts `dry run: would record the start`, no start of the issue is recorded yet, so check that the queue still matches the report. Find the oldest open `agent-ready` issue in this repo:
 
@@ -40,6 +40,8 @@ Merge only when the owner tells you to. For a quick change, follow step 4 of `qu
    Other hosts: <exact check still needed, or "none">
    Nothing from you.
    ```
+
+   For a merge the owner decided ahead of time, add `Report: <the link to the approval report>` before the last line, because they haven't seen it yet.
 
    If something needs the owner, such as a permanent checkout that step 3 left alone, or a start that failed or is unknown, end with that ask instead of "Nothing from you."
 7. Leave the workspace in place. Orca's "Delete merged workspaces" cleanup rule removes it, with its merged branch, once it goes quiet. Removing it yourself would end this session partway through.
