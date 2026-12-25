@@ -481,9 +481,11 @@ class GivenRequestTests(RecordTestCase):
         _, option = self.spec(self.REQUEST.replace("\n", "\r\n"))
         for packet in self.packets(*option):
             self.assertNotIn("- Self-check:", packet)
-        _, option = self.spec(self.REQUEST.replace("\n\n", "\n"))  # a blank line fewer is another text
-        for packet in self.packets(*option):
-            self.assertIn("- Self-check:", packet)
+        # A blank line more or fewer is another text, at the end too (PR #95 pass 1, F4).
+        for other in (self.REQUEST.replace("\n\n", "\n"), self.REQUEST + "\n\n", self.REQUEST.rstrip("\n")):
+            with self.subTest(other=other[-20:]):
+                _, option = self.spec(other)
+                self.assertIn("- Self-check:", self.packets(*option)[1])
 
     def test_a_request_edited_after_the_launch_shows_whole_and_says_so(self):
         _, option = self.spec()

@@ -146,21 +146,17 @@ CLOSING = re.compile(
     r"(?:https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+|[\w.-]+/[\w.-]+#\d+|#\d+)\b",
     re.IGNORECASE,
 )
-# A verdict's section names, flush left, maybe bold or a heading. Any other one ends the blocking findings, in whatever
-# order the reviewer wrote them.
+# How a verdict's Blocking findings section is laid out, each matched on a line without its indent.
 SECTION = re.compile(
-    r"^\ufeff?(?:#+[ \t]*)?[*_]*(?:(Blocking findings)|Verdict|Reviewed|Request|Tier|Summary|Host|Checked"
-    r"|Non-blocking suggestions|Outside the supported setup|Checks still needed|New issues for the owner)\b(.*)$",
+    r"(?:#+[ \t]*)?[*_]*(Blocking findings|Verdict|Reviewed|Request|Tier|Summary|Host|Checked|Non-blocking suggestions"
+    r"|Outside the supported setup|Checks still needed|New issues for the owner)\b(.*)$",
     re.IGNORECASE,
 )
-SECTION_REST = re.compile(r"[*_ \t]*(?:[:.\u2014\u2013]|$)[*_ \t]*(.*)$")  # without this, it's a sentence, not a section's name
+SECTION_NOTE = re.compile(r"[*_ \t]*(?:[:.\u2014\u2013]|$)[*_ \t]*(.*)$")  # without this, it's a sentence, not a section's name
 CODE_FENCE = re.compile(r"(`{3,})[^`]*$|(~{3,})")
-LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$")
-# The one ID a finding starts with, or, in older verdicts, the ID it's a narrower variant of. Two IDs, as in `F1 and F2`
-# or `F1-F3`, don't match.
-FINDING_ID = re.compile(
-    r"[*_]*(?:(?i:narrower variants? of)[ \t]+)?(F\d+)\b(?![-\u2013]\d|[\s,/&+*_\u2013-]*(?:[a-z]+[\s*_]+)?F\d)(.*)$")
-
+LIST_ITEM = re.compile(r"((?:[-*+]|(\d+)[.)])[ \t]+)(.*)$")
+PROSE = re.compile(r"[^\W_]|[\"'\u2018\u201c(\[`]|[*_](?![*_])")  # not a heading, a bold label, a table, a tag or a bullet
+FINDING = re.compile(r"[*_`]*(?:(?i:narrower variants? of)[ \t]+)?[*_`]*(F\d+)\b(.*)$")
 
 class Refused(Exception):
     def __init__(self, reason: str, next_step: str = ASK):
@@ -347,51 +343,91 @@ class Verdict:
     findings: list[str] = field(default_factory=list)  # empty unless every open finding's ID is known
 
 
+def finding_id(text: str) -> str | None:
+    """The ID a finding starts with, or None if there's none, or if its label, the ID and its title, names another.
+
+    An older verdict may lead with the ID the finding is a narrower variant of.
+    """
+    if not (m := FINDING.match(text)):
+        return None
+    rest = re.sub(r"[*_`]", "", m.group(2))
+    label = re.match(r"\s*[.:\u00b7]?.*?(?:[.:](?=\s|$)|$)", rest).group()
+    label = re.sub(r"\bvariants? of F\d+", "", label, flags=re.IGNORECASE)
+    more = re.search(r"\bF\d", label, re.IGNORECASE) or re.match(  # `F4 and F7`, or `F4, 5` and `F4-7`
+        r"[\s,/&+\u2013\u2014-]*(?:(?:and|or|to|through|plus)\s+)?\d", label)
+    return None if more else m.group(1)
+
+
 def open_findings(body: str) -> list[str]:
     """The ID of each finding under Blocking findings, once each, or [] unless they're sure to be all of them.
 
-    Each top-level list item, heading or bold paragraph there is a finding, and so is a plain paragraph that starts
-    like one, as in `F1. Title`. Any other plain paragraph, and text indented under a finding, is prose about the
-    findings. The list isn't sure to be complete if a finding doesn't start with one ID, if that prose holds an ID
-    that no finding starts with, or if a line can't be told from the start of another section.
+    A finding is a top-level list item, a heading, or a paragraph that starts with a bold label or like `F1. Title`,
+    and it starts with its one ID. Other paragraphs, and what's indented under a finding, are prose about the findings.
+    The list isn't sure to be complete, or to hold only open findings, when an entry doesn't start with one ID, when an
+    ID with no entry of its own stands where a finding's could, or when the layout leaves in doubt where an entry, a
+    code block or the section ends.
     """
     found: set[str] = set()
     mentioned: set[str] = set()
-    inside, fence, top = False, "", None
-    for raw in body.splitlines():
-        text = raw.strip()
+    seen: set[str] = set()  # the section names so far, and those that ended the findings in the middle of a paragraph
+    cut: set[str] = set()
+    inside, doubt, blank, fence = False, False, True, None
+    content, kind = None, ""  # the current list item's: text indented this far belongs to it, and its mark, as in `-` or `.`
+    for raw in body.lstrip("\ufeff").expandtabs(4).splitlines():
+        text, indent = raw.strip(), len(raw) - len(raw.lstrip())
+        if fence:
+            if text and indent < fence[1]:
+                return []  # the item that holds the block ended, and the block with it
+            if text.startswith(fence[0]) and not text.strip(fence[0][0]):
+                fence = None
+            continue
+        wrapped, blank = not blank, not text  # a line under another may only continue its paragraph
+        if not text:
+            continue
+        nested = indent >= (4 if content is None else content)
         if m := CODE_FENCE.match(text):
-            mark = m.group(1) or m.group(2)
-            if not fence:
-                fence = mark
-            elif text.startswith(fence) and not text.strip(fence[0]):
-                fence = ""
+            fence = (m.group(1) or m.group(2), indent)
             continue
-        if fence or not text:
-            continue
-        if (m := SECTION.match(raw)) and (inside or m.group(1)):
-            rest = SECTION_REST.match(m.group(2))
-            if not rest:
-                return []
-            inside = bool(m.group(1))
-            raw = text = rest.group(1)  # `Blocking findings: F1. Title`, or a note such as `none`
+        if m := SECTION.match(text):
+            name, note = m.group(1).lower(), SECTION_NOTE.match(m.group(2))
+            starts, wrapped = name == "blocking findings", wrapped and not text.startswith("#")
+            if (inside or starts) and bool(note) == nested:
+                return []  # a sentence that starts like a section's name, or a section indented under a finding
+            if note and not nested:
+                if name in cut or (wrapped and name in seen and not starts and name != "reviewed"):
+                    return []  # a section comes once, so one of the two is prose that wrapped just there
+                seen.add(name)
+                doubt = inside and wrapped and bool(note.group(1))
+                if inside and wrapped:
+                    cut.add(name)
+                inside, content, text, wrapped, blank = starts, None, note.group(1), False, not note.group(1)
+        ids = re.findall(r"\bF\d+\b", text)
+        if doubt and ids:
+            return []  # the line that ended the findings may be prose too, with this finding after it
+        item = LIST_ITEM.match(text)
+        mark = item.group(1).strip()[-1] if item else ""
+        if item and not nested and wrapped and item.group(2) not in (None, "1") and mark != kind:
+            item = None  # Markdown starts no list with `2.` in the middle of a paragraph
+        if not nested:
+            if item:
+                content, kind = indent + len(item.group(1)), mark
+            elif not wrapped:
+                content, kind = None, ""
         if not inside or not text:
             continue
-        item, indent = LIST_ITEM.match(raw), len(raw) - len(raw.lstrip())
-        if item and top is None:
-            top = indent
-        m = FINDING_ID.match(item.group(1) if item else text.lstrip("# "))
-        entry = item or text.startswith(("#", "**", "__", "|"))
-        starts = m and (entry or re.match(r"[*_ \t]*[.:(\u00b7\u2014\u2013]", m.group(2)))
-        if indent > (top or 0):
-            if starts:
-                mentioned.add(m.group(1))
-        elif starts:
-            found.add(m.group(1))
-        elif entry:
-            return []
+        mentioned.update(re.findall(r"(?:\*\*|__)(F\d+)\b", text))  # a bold ID is a label wherever it stands
+        if nested:
+            if item or FINDING.match(text):
+                mentioned.update(ids)
+        elif item or not PROSE.match(text):
+            one = finding_id(item.group(3) if item else text.lstrip("# ")) if item or not wrapped else None
+            if not one:
+                return []
+            found.add(one)
+        elif not wrapped and (one := finding_id(text)) and re.match(r"F\d+[*_`\s]*[.:(\u00b7\u2014\u2013]", text):
+            found.add(one)
         else:
-            mentioned.update(re.findall(r"\bF\d+\b", text))
+            mentioned.update(ids)
     return sorted(found, key=lambda f: int(f[1:])) if mentioned <= found and not fence else []
 
 

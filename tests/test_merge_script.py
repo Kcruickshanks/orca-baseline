@@ -687,7 +687,9 @@ class OpenFindingsTests(unittest.TestCase):
     def check(self, cases: dict[str, tuple[str, list[str]]]) -> None:
         for case, (section, expected) in cases.items():
             with self.subTest(case=case):
-                body = "Verdict: CHANGES REQUESTED\nChecked:\n- F91: fixed.\n\n" + section + self.AFTER
+                body = "Verdict: CHANGES REQUESTED\nChecked:\n- F91: fixed.\n\n" + section
+                if "Non-blocking suggestions" not in section:
+                    body += self.AFTER
                 self.assertEqual(merge_script.open_findings(body), expected)
 
     def test_each_format_a_verdict_has_used_gives_its_ids(self):
@@ -709,8 +711,16 @@ class OpenFindingsTests(unittest.TestCase):
             "an open finding that isn't new": ("Blocking findings:\n1. **F2 remains open, narrower variant.** Text.", ["F2"]),
             "a title that starts with a number": ("Blocking findings:\n- **F1. 22-letter values pass.** Text.", ["F1"]),
             "evidence nested under a finding": (
-                "Blocking findings:\n- **F1. Title.** Text.\n  - Bash allowed it.\n  Checked on two shells.\n"
-                "  ```yaml\n- F92: x\nTier: y\n  ```\n- **F2. Title.** Text.", ["F1", "F2"]),
+                "Blocking findings:\n- **F1. Title.** Text.\n  - Bash allowed it.\n  Checked on two shells, unlike F92.\n"
+                "  ```yaml\n  - F92: x\n  Tier: y\n  ```\n- **F2. Title.** Text.", ["F1", "F2"]),
+            "items and the next section indented a little": (
+                "Blocking findings:\n - **F1. Title.** Text.\n  - **F2. Title.** Text.\n Non-blocking suggestions:\n"
+                "1. F93. Rename the helper.", ["F1", "F2"]),
+            "prose wrapped inside a finding": (
+                "Blocking findings:\n1. **F1. Title.** Text that breaks criterion\n2 on both shells.\n2. **F2. Title.** Text.",
+                ["F1", "F2"]),
+            "the next section straight after, with no blank line": (
+                "Blocking findings:\n- **F1. Title.** Text.\n- **F2. Title.** Text.\nOutside the supported setup: none", ["F1", "F2"]),
             "a section for each repository": (
                 "**Blocking findings** \u2014 widgets\n- **F1. Title.**\n\n**Blocking findings** \u2014 gadgets\n- **F2. Title.**",
                 ["F1", "F2"]),
@@ -732,6 +742,39 @@ class OpenFindingsTests(unittest.TestCase):
             "two IDs in one entry": ("Blocking findings:\n- **F1 and F2. Title.** Text.", []),
             "a list of IDs in one entry": ("Blocking findings:\n- **F1, F2. Title.** Text.", []),
             "a range in one entry": ("Blocking findings:\n- **F1\u2013F3. Title.** Text.", []),
+            # PR #95 pass 1, F1: a label that could name more findings than the first ID.
+            "a range with a long dash": ("Blocking findings:\n- **F2. Title.**\n- **F4\u2014F7. All four remain open.**", []),
+            "a second ID in a code span": ("Blocking findings:\n- F4 and `F7` remain open. Text.", []),
+            "IDs in bold of their own": ("Blocking findings:\n- **F4** and **F7**: Text.", []),
+            "a second ID without its letter": ("Blocking findings:\n- **F4, 5 and 7. Title.** Text.", []),
+            "a second ID further along the label": ("Blocking findings:\n- **F4, along with the related F7.** Text.", []),
+            "a second ID in the title": ("Blocking findings:\n- **F4. F7 too.** Text.", []),
+            "a second finding in the same item": ("Blocking findings:\n- **F4. Title.** Text. **F7. Title.** Text.", []),
+            # Pass 1, F2: one space must not change what counts.
+            "a sibling item indented a little": (
+                "Blocking findings:\n- **F2. Title.** Text.\n - **Still open: F4. Read fails.** Text.", []),
+            "a nested item that names another ID": (
+                "Blocking findings:\n- **F2. Title.** Text.\n  - **Still open: F4. Read fails.** Text.", []),
+            "a section name that comes twice": (
+                "Blocking findings:\n- **F1. Title.** The comment sets\nChecked: too early.\n- **F2. Title.** Text.", []),
+            "a section name in prose before the section itself": (
+                "Blocking findings:\n- **F1. Title.** The report drops\nChecks still needed: none.\n- **F2. Title.** Text.\n\n"
+                "Checks still needed: none.", []),
+            "the next section indented to a finding's text": (
+                "Blocking findings:\n- **F1. Title.** Text.\n\n  Non-blocking suggestions:\n1. F93. Rename the helper.", []),
+            "a finding after a section name in prose": (
+                "Blocking findings:\n1. **F1. Title.** The report drops\nChecks still needed: from its end.\n2. **F2. Title.** Text.", []),
+            # Pass 1, F3: a wrapped line can start with an ID that isn't open.
+            "an ID that starts a wrapped line": (
+                "Blocking findings:\n- **F2. Title.** It differs from the already fixed\nF1. More text.", []),
+            "a bold ID that starts a wrapped line": (
+                "Blocking findings:\n- **F2. Title.** It differs from the already fixed\n**F1.** More text.", []),
+            "a wrapped line that looks numbered": (
+                "Blocking findings:\n- **F2. Title.** It breaks criterion\n2. F1 is fixed.", []),
+            "findings on lines of their own": ("Blocking findings:\nF1. Title. Text.\nF2. Title. Text.", []),
+            "a bullet that isn't Markdown's": ("Blocking findings:\n- **F1. Title.** Text.\n\n\u2022 Title. Text.", []),
+            "code blocks left open in two findings": (
+                "Blocking findings:\n- **F1. Title.**\n  ```\n  x\n- **F2. Title.**\n- **F3. Title.**\n  ```\n  y", []),
             "a prose list on the heading's line": ("Blocking findings: F1, F2 and F3 remain open.", []),
             "a paragraph that names an ID with no entry": (
                 "Blocking findings:\nF2 also remains open, as pass 1 described.\n- **F1. Title.** Text.", []),

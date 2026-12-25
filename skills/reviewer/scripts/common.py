@@ -74,9 +74,8 @@ def comment_key(link: str) -> tuple[str, str] | None:
 
 
 def text_digest(text: str) -> str:
-    """The SHA-256 of a text, the same whichever line endings a file, a prompt or GitHub gives it."""
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
-    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+    """The SHA-256 of a text, the same whether its lines end as on Windows or not. Every line counts, blank ones too."""
+    return hashlib.sha256(text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")).hexdigest()
 
 
 def guard():
