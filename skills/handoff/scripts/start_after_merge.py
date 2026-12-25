@@ -204,8 +204,7 @@ def load(folder: Path) -> Plan:
     except FileNotFoundError:
         raise no("no plan is armed for that issue on this computer", "arm one, as --help shows") from None
     except (OSError, ValueError, TypeError) as e:
-        raise no(f"couldn't read the plan {path}: {one_line(e)}", "look at that file, then cancel by deleting its "
-                 "folder, or arm again") from None
+        raise no(f"couldn't read the plan {path}: {one_line(e)}", "delete that file, then arm the plan again") from None
 
 
 def last_result(folder: Path, plan: Plan) -> dict:

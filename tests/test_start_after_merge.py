@@ -345,6 +345,17 @@ class CheckTests(Case):
         self.assertResult(s.go("status"), 0, "none")
         self.assertEqual((s.gh["log"], s.launches()), ([], []))
 
+    def test_an_unreadable_plan_starts_nothing_until_its_file_is_deleted(self):
+        s = self.scenario()
+        s.ready()
+        (s.folder / "plan.json").write_text('{"id": "cut sho', encoding="utf-8")
+        for out in (s.go("check", *PLAN), s.go("watch", *PLAN), s.arm()):
+            self.assertResult(out, 1, "not started: couldn't read the plan")
+            self.assertIn("next: delete that file, then arm the plan again", out.stdout)
+        self.assertEqual((s.gh["log"], s.launches()), ([], []))
+        (s.folder / "plan.json").unlink()
+        self.assertResult(s.arm(), 0, "armed: #5 after #4")
+
     def test_only_one_check_runs_at_a_time(self):
         s = self.scenario()
         s.ready()
