@@ -1,4 +1,5 @@
-"""Tests for the reviewer skill's scripts: collect.py and deliver.py.
+"""Tests for the reviewer skill's scripts, collect.py, check.py and deliver.py, and for the implementer's
+review_spec.py, which builds what the reviewer is given.
 
 Run from the repo root:
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -25,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "skills" / "reviewer" / "scripts"
 COLLECT = SCRIPTS / "collect.py"
 DELIVER = SCRIPTS / "deliver.py"
+REVIEW_SPEC = ROOT / "skills" / "implementer" / "scripts" / "review_spec.py"
 FAKE_GH = Path(__file__).resolve().parent / "fake_gh.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "pr29-pass2"
 
@@ -229,14 +232,18 @@ class CollectDiffTests(unittest.TestCase):
         self.assertIn("     x = 1", r.stdout)
 
 
-class CollectRecordTests(unittest.TestCase):
-    """The record comes from gh JSON files here, as replays and tests supply it."""
+class RecordTestCase(unittest.TestCase):
+    """A pull request and an issue whose record comes from gh JSON files, as replays and tests supply it."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.repo = TempRepo()  # one for the class, since collect.py only reads it
+        cls.addClassCleanup(cls.repo.cleanup)
+        cls.base = cls.repo.commit({"a.md": "# A\n\none\n"}, "base")
+        cls.previous = cls.repo.commit({"a.md": "# A\n\ntwo\n"}, "candidate 1")
+        cls.candidate = cls.repo.commit({"a.md": "# A\n\nthree\n"}, "candidate 2")
 
     def setUp(self) -> None:
-        self.repo = TempRepo()
-        self.base = self.repo.commit({"a.md": "# A\n\none\n"}, "base")
-        self.previous = self.repo.commit({"a.md": "# A\n\ntwo\n"}, "candidate 1")
-        self.candidate = self.repo.commit({"a.md": "# A\n\nthree\n"}, "candidate 2")
         self.files = Path(tempfile.mkdtemp(prefix="reviewer-record-"))
         pr = {
             "title": "Widgets",
@@ -267,7 +274,6 @@ class CollectRecordTests(unittest.TestCase):
         self.out = self.files / "packet.md"
 
     def tearDown(self) -> None:
-        self.repo.cleanup()
         shutil.rmtree(self.files, ignore_errors=True)
 
     def collect(self, *extra: str):
@@ -278,6 +284,8 @@ class CollectRecordTests(unittest.TestCase):
             env={"REVIEWER_GH": str(self.files / "no-such-gh")},  # any gh call would fail
         )
 
+
+class CollectRecordTests(RecordTestCase):
     def test_pass1_prints_the_full_record(self):
         r = self.collect()
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -393,6 +401,111 @@ class CollectRecordTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("no pull request or issue named", r.stdout)
         self.assertIn("+three", r.stdout)
+
+
+class GivenRequestTests(RecordTestCase):
+    """The packet leaves out the review request the reviewer was given, once its comment is shown to hold the same text.
+
+    Each test goes the way a dispatch does: review_spec.py builds what the reviewer is given from the request's file,
+    and the reviewer copies the option from it to collect.py.
+    """
+
+    REQUEST = "## Review request\n- Candidate: abc\n- Self-check: caf\u00e9 \u2014 it \"works\"\n\n- Tier: standard\n"
+    LINK = "https://github.com/acme/widgets/pull/7#issuecomment-20"
+    VERDICT = "https://github.com/acme/widgets/pull/7#pullrequestreview-6173686335"
+
+    def spec(self, request: str = REQUEST, link: str = LINK) -> tuple[str, list[str]]:
+        """What the reviewer is given for this request, and the collector option in it."""
+        source, out = self.files / "request.md", self.files / "spec.md"
+        source.write_text(request, encoding="utf-8", newline="")
+        r = run_script(REVIEW_SPEC, "--request", str(source), "--posted", link, "--out", str(out))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        spec = out.read_bytes().decode("utf-8")
+        option, = [line.partition(": ")[2] for line in spec.splitlines() if line.startswith("Collector option: ")]
+        return spec, shlex.split(option)
+
+    def post(self, body: str, link: str = LINK, **fields) -> None:
+        """Put a comment after the previous verdict, as this pass's request is."""
+        pr = json.loads(self.pr_file.read_text(encoding="utf-8"))
+        pr["comments"].append({"author": {"login": "owner"}, "body": body, "createdAt": "2026-01-01T14:00:00Z",
+                               "url": link, "includesCreatedEdit": False, **fields})
+        self.pr_file.write_text(json.dumps(pr), encoding="utf-8")
+
+    def packets(self, *extra: str) -> list[str]:
+        """The packets of a first review and of a re-review."""
+        found = []
+        for again in ((), ("--previous", self.previous, "--previous-base", self.base, "--verdict", self.VERDICT)):
+            r = self.collect(*again, *extra)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            found.append(r.stdout)
+        return found
+
+    def test_the_spec_names_the_comment_and_holds_the_request_as_written(self):
+        spec, option = self.spec()
+        first, second, blank, rest = spec.split("\n", 3)
+        self.assertEqual(first, f"Run the reviewer skill on this review request, posted at {self.LINK}.")
+        self.assertTrue(second.startswith(f"Collector option: --given-request {self.LINK} "), second)
+        self.assertEqual((blank, rest), ("", self.REQUEST))
+        self.assertEqual(len(option), 3)
+        self.assertRegex(option[2], r"^[0-9a-f]{64}$")
+
+    def test_the_spec_needs_a_link_to_a_comment_and_a_request(self):
+        for request, link, why in ((self.REQUEST, "https://github.com/acme/widgets/pull/7", "isn't a link to a comment"),
+                                   ("\n", self.LINK, "is empty")):
+            with self.subTest(why=why):
+                source, out = self.files / "request.md", self.files / "spec.md"
+                source.write_text(request, encoding="utf-8")
+                r = run_script(REVIEW_SPEC, "--request", str(source), "--posted", link, "--out", str(out))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(why, r.stderr)
+                self.assertFalse(out.exists())
+
+    def test_the_implementer_skill_launches_the_reviewer_on_the_spec_this_builds(self):
+        skill = (ROOT / "skills" / "implementer" / "SKILL.md").read_text(encoding="utf-8")
+        launch, = [block for block in skill.split("```") if "--name review-pr-<N>-pass1" in block]
+        build, start = launch.split("orca orchestration worker-start")
+        self.assertIn("/scripts/review_spec.py --request <request.md> --posted <the comment's link> --out <review-spec.md>",
+                      build)
+        self.assertIn("--spec-file <review-spec.md>", start)
+
+    def test_an_exact_copy_of_the_given_request_shows_as_a_link(self):
+        self.post(self.REQUEST)
+        _, option = self.spec()
+        for packet in self.packets(*option):
+            self.assertIn(f"{self.LINK}\n(The review request you were given, word for word, so it isn't repeated here.)", packet)
+            self.assertNotIn("- Self-check:", packet)
+            self.assertIn("Owner decision after the verdict", packet)  # the rest of the record stays
+
+    def test_only_the_line_endings_may_differ(self):
+        self.post(self.REQUEST)
+        _, option = self.spec(self.REQUEST.replace("\n", "\r\n"))
+        for packet in self.packets(*option):
+            self.assertNotIn("- Self-check:", packet)
+        _, option = self.spec(self.REQUEST.replace("\n\n", "\n"))  # a blank line fewer is another text
+        for packet in self.packets(*option):
+            self.assertIn("- Self-check:", packet)
+
+    def test_a_request_edited_after_the_launch_shows_whole_and_says_so(self):
+        _, option = self.spec()
+        self.post(self.REQUEST + "- Known gaps: added later\n", includesCreatedEdit=True, lastEditedAt="2026-01-01T15:00:00Z")
+        for packet in self.packets(*option):
+            self.assertIn("- Known gaps: added later", packet)
+            self.assertIn("- Self-check:", packet)
+            self.assertIn("doesn't match the request you were given, so shown whole", packet)
+
+    def test_the_same_text_in_another_comment_stays(self):
+        self.post(self.REQUEST, link=self.LINK.replace("-20", "-21"))
+        _, option = self.spec()
+        for packet in self.packets(*option):
+            self.assertIn("- Self-check:", packet)
+
+    def test_a_request_the_reviewer_cant_verify_stays(self):
+        self.post(self.REQUEST)
+        for option in ((), ("--given-request", self.LINK, "0" * 64), ("--given-request", self.LINK, "unknown"),
+                       ("--given-request", "not a link", self.spec()[1][2])):
+            with self.subTest(option=option):
+                for packet in self.packets(*option):
+                    self.assertIn("- Self-check:", packet)
 
 
 @unittest.skipUnless(

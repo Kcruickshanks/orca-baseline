@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -64,6 +65,18 @@ def parse_ref(ref: str, default_slug: str | None) -> tuple[str, str, int]:
 
 def label(owner: str, repo: str, number: int) -> str:
     return f"{owner}/{repo}#{number}"
+
+
+def comment_key(link: str) -> tuple[str, str] | None:
+    """(owner/repo, comment id) from a link to an issue or pull request comment, or None."""
+    m = re.fullmatch(r"https?://github\.com/([^/\s]+/[^/\s]+)/(?:pull|issues)/\d+#issuecomment-(\d+)", link.strip())
+    return (m.group(1).lower(), m.group(2)) if m else None
+
+
+def text_digest(text: str) -> str:
+    """The SHA-256 of a text, the same whichever line endings a file, a prompt or GitHub gives it."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
 
 
 def guard():

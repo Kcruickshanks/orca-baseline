@@ -15,6 +15,8 @@ The packet holds, in order:
   verdict and everything posted or edited at or after it, using GitHub's edit
   times, with any earlier comment edited at an unknown time listed by link,
   and each earlier issue comment with a `Tier:` or `Blast radius:` line, whole;
+  with --given-request, the review request you were given shows as a link once
+  its comment is found to hold the same text, line endings aside;
 - the diff, each hunk with its whole enclosing section or function
   (`git diff -W`). A re-review shows previous..candidate once its starting
   point holds, and base...candidate otherwise. Over the size cap, the packet
@@ -46,7 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import gh_command, label, parse_ref, repo_slug, run, utf8_output  # noqa: E402
+from common import comment_key, gh_command, label, parse_ref, repo_slug, run, text_digest, utf8_output  # noqa: E402
 
 # Git's built-in diff drivers know where sections and functions start, which is
 # what `git diff -W` needs. A repo's own .gitattributes still takes precedence.
@@ -217,6 +219,20 @@ def heading(e: dict, note: str = "") -> str:
     return f"--- {what} by {e['author']}, {e['time']}{at}{note}\n{e['url']}\n"
 
 
+def shown(e: dict, given: list[str] | None, note: str = "") -> str:
+    """One comment or review for the packet, whole unless it's the request the reviewer was given, word for word.
+
+    `given` is that request's link and digest. Both must match: a comment edited since, or the same text elsewhere, stays.
+    """
+    body = e["body"].strip()
+    if given and comment_key(given[0]) and comment_key(e["url"]) == comment_key(given[0]):
+        if text_digest(e["body"]) == given[1].lower():
+            body = "(The review request you were given, word for word, so it isn't repeated here.)"
+        else:
+            note += ", doesn't match the request you were given, so shown whole"
+    return heading(e, note) + body + "\n"
+
+
 def find_verdict(link: str, all_entries: list[dict]) -> dict | None:
     m = re.search(r"#(pullrequestreview|issuecomment)-(\d+)", link)
     if not m:
@@ -269,6 +285,8 @@ def main() -> int:
     p.add_argument("--since", help="re-reviews: the previous verdict's time, in place of --verdict")
     p.add_argument("--pr", action="append", default=[], help="a pull request: N, owner/repo#N or its URL (repeatable)")
     p.add_argument("--issue", help="the issue that holds the acceptance criteria")
+    p.add_argument("--given-request", nargs=2, metavar=("LINK", "SHA256"),
+                   help="the review request you were given, as its Collector option line gives it")
     p.add_argument("--record-pr", action="append", default=[], metavar="REF=FILE", help="read that PR's record from a file")
     p.add_argument("--record-issue", action="append", default=[], metavar="REF=FILE", help="read that issue's record from a file")
     p.add_argument("--out", type=Path, help="where to save the packet (default: a file in the temp folder)")
@@ -373,11 +391,11 @@ def main() -> int:
             lines.append(f"--- Pull request {label(*ref)}: {d.get('title', '')}\n")
             lines.append((d.get("body") or "").strip() + "\n")
             for e in entries(d, *ref):
-                lines.append(heading(e) + e["body"].strip() + "\n")
+                lines.append(shown(e, a.given_request))
         if issue_data:
             lines.append(f"--- Issue {label(*issue)} comments\n")
             for e in entries(issue_data, *issue):
-                lines.append(heading(e) + e["body"].strip() + "\n")
+                lines.append(shown(e, a.given_request))
     else:
         stamp = since.strftime("%Y-%m-%dT%H:%M:%SZ")
         lines.append(f"=== Record since the previous verdict ({stamp}) ===\n")
@@ -403,13 +421,13 @@ def main() -> int:
                 flagged.append(e)
         lines.append("--- Posted or edited after the verdict\n" if later else "--- Posted or edited after the verdict: nothing\n")
         for e, note in later:
-            lines.append(heading(e, note) + e["body"].strip() + "\n")
+            lines.append(shown(e, a.given_request, note))
         # An issue's tier and blast radius are its latest Tier: and Blast radius: lines, which may sit in a
         # comment from before the verdict, so every pass gets each such comment whole: its context tells a
         # decision from a quoted example.
-        shown = {e["url"] for e, _ in later}
+        printed = {e["url"] for e, _ in later}
         setting = [e for e in (entries(issue_data, *issue) if issue_data else [])
-                   if e["url"] not in shown and any(TIER_LINE.match(line) for line in e["body"].splitlines())]
+                   if e["url"] not in printed and any(TIER_LINE.match(line) for line in e["body"].splitlines())]
         if setting:
             lines.append("--- Earlier issue comments that set a tier or blast radius (the latest decision applies)\n")
             for e in setting:

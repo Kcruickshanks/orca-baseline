@@ -90,12 +90,13 @@ It applies the merge's check rule (`references/after-merge.md`) to the head, so 
 
 **Choose the reviewer once.** From the issue's latest `Tier:` line, after any raise, choose the reviewer's agent id, model and effort as the Roles section says. Use that one choice for the request's `Tier:` field and for the launch command below, so the verdict names the tier its reviewer actually ran on, even if the owner changes the tier during the review.
 
-Fill in this request and post it on the pull request with `gh pr comment <N> --repo <owner>/<repo> --body-file <request.md>`, which prints the comment's link. Then start the reviewer that the Roles section names as a supervised Orca worker in a workspace of its own, and give it only the request. It reads everything else itself, which keeps the review independent. Save the request to a file, under a first line that reads `Run the reviewer skill on this review request, posted at <the comment's link>.`, so its verdict can name the request it answers, and run:
+Fill in this request in a file, and post it on the pull request with `gh pr comment <N> --repo <owner>/<repo> --body-file <request.md>`, which prints the comment's link. Then start the reviewer that the Roles section names as a supervised Orca worker in a workspace of its own, and give it only the request. It reads everything else itself, which keeps the review independent. Build what it gets from the same file, with this skill's script. That adds the comment's link, so the verdict can name the request it answers, and the request's digest, so the reviewer's packet doesn't repeat it:
 
 ```sh
+uv run <this skill's folder>/scripts/review_spec.py --request <request.md> --posted <the comment's link> --out <review-spec.md>
 orca orchestration worker-start --agent <reviewer agent id> --model <model> --effort <effort> \
   --worktree new-child --name review-pr-<N>-pass1 --display-name "Reviewer: PR #<N> pass 1" \
-  --spec-file <review-request.md>
+  --spec-file <review-spec.md>
 ```
 
 `<N>` is the pull request number, and each re-review (`references/respond-to-review.md`) raises the pass number in both names. The agent id, model and effort are the ones you chose above, and `orca agent installed` lists the ids. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
@@ -142,7 +143,7 @@ Hand the request to the owner instead only for a major reason:
 
 With more than one pull request, write `Change: <n> pull requests.` and give each its own line under it, with its link, Base and Candidate: `- <pull request link>. Base: <revision>   Candidate: <full commit id>`. The merge script reads each pull request's candidate from the line that links it. Post the request on one pull request, and on each of the others a comment that links it.
 
-Don't merge until the owner says so. The owner reviews the change once it has passed review and decides the merge; step 8 (`references/after-merge.md`) covers what to do when told to merge.
+Don't merge until the owner says so. The owner reviews the change once it has passed review and decides the merge, unless they already decided it in writing (`references/report.md`, "Decided ahead of time"); step 8 (`references/after-merge.md`) covers what to do when told to merge.
 
 ## 7. Respond to the review
 
