@@ -94,13 +94,13 @@ Fill in this request in a file, and post it on the pull request with `gh pr comm
 
 ```sh
 uv run <this skill's folder>/scripts/review_spec.py --pr <owner>/<repo>#<N> --contract <owner>/<repo>#<issue> \
-  --request <request.md> --posted <the comment's link> --out <review-spec.md>
+  --request <request.md> --posted <the comment's link> --out <review-spec.md> && \
 orca orchestration worker-start --agent <reviewer agent id> --model <model> --effort <effort> \
   --worktree new-child --name review-pr-<N>-pass1 --display-name "Reviewer: PR #<N> pass 1" \
   --spec-file <review-spec.md>
 ```
 
-The script first checks the posted request by the merge script's rules, so a request the merge would refuse never costs a review. Give `--pr` once for each pull request in the change, and `--contract none` with no issue. Start the reviewer only if it ends `wrote`. Otherwise it leaves no spec, and its `next:` line says what to do.
+The script first checks the posted request by the merge script's rules, so a request the merge would refuse never costs a review. Give `--pr` once for each pull request in the change, and `--contract none` with no issue. Start the reviewer only if it ends `wrote`. Otherwise it leaves no spec, and its last lines say what's wrong.
 
 `<N>` is the pull request number, and each re-review (`references/respond-to-review.md`) raises the pass number in both names. The agent id, model and effort are the ones you chose above, and `orca agent installed` lists the ids. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
 
