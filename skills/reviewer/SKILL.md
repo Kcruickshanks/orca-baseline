@@ -128,7 +128,7 @@ New issues for the owner: re-reviews only; unrelated defects noticed for the fir
 
 On a re-review, fill in Checked as the Re-reviews section says instead of one line per criterion. Each `Reviewed:` line names the same commit you pin that pull request's review to below, so the merge can check it against the head. Copy `Request:` from the link on your request's first line, and `Tier:` from the request's `Tier:` field: the tier you were launched for, even if the issue's latest `Tier:` line has changed since. The implementer's merge script follows the link, checks that the request names this contract, each pull request's reviewed commit and this tier, and compares the tier with the issue's current one. If the request has no link or no `Tier:` field, leave that line out; the merge script then refuses the verdict and sends the decision to the owner.
 
-Under Blocking findings, put everything about one ID in its one item, indent any list or code below it, and leave out findings that are resolved. When the owner accepts a commit at the pass limit, the merge script records the open findings from those leading IDs, and points to the whole section if any item doesn't start with exactly one.
+Under Blocking findings, write one list, with everything about one ID in its one item and any list or code below it indented, and leave out findings that are resolved. When the owner accepts a commit at the pass limit, the merge script lists the open findings from those leading IDs. If it can't be sure it has them all, such as when the section names an ID that has no item, it points to the whole section instead.
 
 Keep it short. Give each finding once, with its evidence and links, and don't restate the request or narrate what you did.
 
