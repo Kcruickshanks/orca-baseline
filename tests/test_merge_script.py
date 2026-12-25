@@ -601,6 +601,40 @@ class AcceptanceTests(MergeTestCase):
         posted, = self.acceptances()
         self.assertIn("Outstanding risk: F3, F4 open in ", posted["body"])
 
+    def findings(self, text: str) -> None:
+        """Give the verdict this Blocking findings section."""
+        review = self.s.state["reviews"][PR][0]
+        review["body"] = review["body"].replace("Blocking findings: \n1. **F3. Rare race.** Text.", text)
+        self.assertIn(text, review["body"])
+
+    def test_the_outstanding_risk_counts_each_open_id_once_with_narrower_variants(self):
+        # As in PR #89's pass 3 verdict: six entries under five IDs, most of them led by "Narrower variant of", with a
+        # paragraph that names IDs before them and a suggestion that names another after them.
+        self.findings(
+            "Blocking findings:\n\n"
+            "Reachability is **yes** for each case below. F2, F4, F7 and F8 carry the security exception. F10 carries "
+            "the data loss exception.\n\n"
+            "- **F4 regressed.** `guard.py:953\u2013970`, criterion 2. The previous candidate stopped all three of these.\n"
+            "- **Narrower variants of F4.** `guard.py:1009\u20131017`, criterion 2. Bash allowed the heredoc form.\n"
+            "- **Narrower variant of F2.** `guard.py:1345`, criteria 2 and 4. Unlike F1, a stored command passed.\n"
+            "- **Narrower variant of F7.** `guard.py:1531`, criterion 3. A changed URL kept the old history.\n"
+            "- **Narrower variant of F8.** `guard.py:800`, criterion 3. A fetch advanced the branch.\n"
+            "- **Narrower variant of F10.** `install.py:889`, criterion 7. A custom hook disappeared.\n\n"
+            "Non-blocking suggestions:\n\n1. I accept F11's triage.\n2. F12 reads better in one line.\n\n")
+        link = self.question("standard", "2026-12-04T00:00:00Z")
+        self.assertMerged(self.accept(link))
+        posted, = self.acceptances()
+        self.assertIn("Outstanding risk: F2, F4, F7, F8, F10 open in https://github.com/acme/widgets/pull/7", posted["body"])
+
+    def test_findings_it_cant_list_in_full_point_to_the_whole_section(self):
+        self.findings("Blocking findings:\n- **F3. Rare race.** Text.\n- **The lock is never released.** Text.")
+        link = self.question("standard", "2026-12-04T00:00:00Z")
+        self.assertMerged(self.accept(link))
+        posted, = self.acceptances()
+        self.assertIn("Outstanding risk: every finding under Blocking findings in https://github.com/acme/widgets/pull/7"
+                      "#pullrequestreview-5000", posted["body"])
+        self.assertNotIn("F3", posted["body"])
+
     def test_an_edit_to_the_issue_after_the_question_expires_it(self):
         # Pass 1's F3: the owner edited the issue to routine and back to standard after the question.
         link = self.question("standard", "2026-12-04T00:00:00Z")
@@ -643,6 +677,71 @@ class AcceptanceTests(MergeTestCase):
     def test_a_decision_link_from_another_account_is_refused(self):
         link = self.s.comment(PR, f"Commit: {PR} at {HEAD}, standard tier", "2026-12-04T00:00:00Z", author="someone-else")
         self.assertRefused(self.accept(link), "was posted by someone-else")
+
+
+class OpenFindingsTests(unittest.TestCase):
+    """The IDs read from a verdict's Blocking findings section: every open one, or none when it can't be sure."""
+
+    AFTER = "\nNon-blocking suggestions:\n1. F90 could be shorter.\n"
+
+    def check(self, cases: dict[str, tuple[str, list[str]]]) -> None:
+        for case, (section, expected) in cases.items():
+            with self.subTest(case=case):
+                body = "Verdict: CHANGES REQUESTED\nChecked:\n- F91: fixed.\n\n" + section + self.AFTER
+                self.assertEqual(merge_script.open_findings(body), expected)
+
+    def test_each_format_a_verdict_has_used_gives_its_ids(self):
+        self.check({
+            "the reviewer skill's format": (
+                "Blocking findings:\n- **F1. Title.** Text about F91.\n- **F2 (narrower variant). Title.** Text.", ["F1", "F2"]),
+            "numbered, under a bold heading": (
+                "**Blocking findings**\n\n1. **F1. Title.** Text.\n2. F4 (narrower variant of F2) text.", ["F1", "F4"]),
+            "a heading with a note, and dots": (
+                "**Blocking findings** \u2014 all in widgets.\n- **F10 \u00b7 Title.** Text.\n- **F2 \u2014 Title.** Text.",
+                ["F2", "F10"]),
+            "a level-three heading": ("### Blocking findings\n1. **F1 \u00b7 Title.** Text.", ["F1"]),
+            "bold paragraphs": (
+                "Blocking findings:\n\n**F1. Title.** Text.\n\nI ran it.\n\n**F2. Title.** Text.\n\n"
+                "This was pass 3 of 3. The decision on F2 now goes to the owner.", ["F1", "F2"]),
+            "no bold": ("Blocking findings:\n- F1: `a.py:4` breaks it.\n- F2 `b.py:9` \u2014 breaks it.", ["F1", "F2"]),
+            "plain paragraphs": ("Blocking findings:\nF1. Title. Text.\n\nF2: `b.py:9`. Text.", ["F1", "F2"]),
+            "on the heading's line": ("Blocking findings: F1. Title. Text.", ["F1"]),
+            "an open finding that isn't new": ("Blocking findings:\n1. **F2 remains open, narrower variant.** Text.", ["F2"]),
+            "a title that starts with a number": ("Blocking findings:\n- **F1. 22-letter values pass.** Text.", ["F1"]),
+            "evidence nested under a finding": (
+                "Blocking findings:\n- **F1. Title.** Text.\n  - Bash allowed it.\n  Checked on two shells.\n"
+                "  ```yaml\n- F92: x\nTier: y\n  ```\n- **F2. Title.** Text.", ["F1", "F2"]),
+            "a section for each repository": (
+                "**Blocking findings** \u2014 widgets\n- **F1. Title.**\n\n**Blocking findings** \u2014 gadgets\n- **F2. Title.**",
+                ["F1", "F2"]),
+        })
+
+    def test_the_reviewer_skills_own_examples_give_their_ids(self):
+        skill = (ROOT / "skills" / "reviewer" / "SKILL.md").read_text(encoding="utf-8")
+        line, = [line for line in skill.splitlines() if line.startswith("Blocking findings: ")]
+        examples = [part for part in line.split('"') if part.startswith("- ")]
+        self.assertEqual(len(examples), 2, line)
+        self.check({"the examples": ("Blocking findings:\n" + "\n".join(e + " Text." for e in examples), ["F1", "F2"])})
+
+    def test_a_section_that_might_hold_more_gives_no_ids(self):
+        self.check({
+            "none": ("Blocking findings: none", []),
+            "no IDs at all": ("Blocking findings:\n1. **Title.** Text.\n2. **Title.** Text.", []),
+            "one entry without an ID": ("Blocking findings:\n- **F1. Title.** Text.\n- **Title.** Text.", []),
+            "an ID that isn't first": ("Blocking findings:\n- **F1. Title.** Text.\n- **Still open: F2.** Text.", []),
+            "two IDs in one entry": ("Blocking findings:\n- **F1 and F2. Title.** Text.", []),
+            "a list of IDs in one entry": ("Blocking findings:\n- **F1, F2. Title.** Text.", []),
+            "a range in one entry": ("Blocking findings:\n- **F1\u2013F3. Title.** Text.", []),
+            "a prose list on the heading's line": ("Blocking findings: F1, F2 and F3 remain open.", []),
+            "a paragraph that names an ID with no entry": (
+                "Blocking findings:\nF2 also remains open, as pass 1 described.\n- **F1. Title.** Text.", []),
+            "a finding nested under another": ("Blocking findings:\n- **F1. Title.** Text.\n  - **F2. Title.** Text.", []),
+            "groups": ("Blocking findings:\n- Installer:\n  - **F1. Title.** Text.\n- **F2. Title.** Text.", []),
+            "a table": ("### Blocking findings\n| ID | Finding |\n| --- | --- |\n| **F1** | Text |", []),
+            "a paragraph that starts like another field": (
+                "Blocking findings:\n- **F1. Title.** Text.\n\nHost hooks stop running.\n\n- **F2. Title.** Text.", []),
+            "a code block that never ends": ("Blocking findings:\n- **F1. Title.** Text.\n```\n- **F2. Title.** Text.", []),
+        })
 
 
 class CheckTests(MergeTestCase):

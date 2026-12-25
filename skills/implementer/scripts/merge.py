@@ -28,7 +28,9 @@ It counts only reviews and comments by the account gh is logged in as. In order:
    link is the pass-limit report the implementer posted on a pull request in
    this change, with a `Commit:` line naming this pull request, that commit and
    the current tier, posted after the tier's latest change and after any edit
-   to the issue's body or comments. It posts the acceptance once.
+   to the issue's body or comments. It posts the acceptance once, with the ID of
+   each finding the verdict left open. If it can't be sure it read every one, it
+   points to the verdict's whole Blocking findings section instead.
 5. It refuses unless the required checks succeeded on the head, in the latest
    pull-request run of each workflow and in that run's latest attempt. It reads
    the one `Required checks:` line in AGENTS.md on the base branch: check names
@@ -144,14 +146,20 @@ CLOSING = re.compile(
     r"(?:https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+|[\w.-]+/[\w.-]+#\d+|#\d+)\b",
     re.IGNORECASE,
 )
-FINDINGS_START = re.compile(r"^\W*Blocking findings\W*", re.IGNORECASE)
-# Any other field of the verdict format ends the blocking findings, in whatever order the reviewer wrote them.
-FINDINGS_END = re.compile(
-    r"^\W*(Verdict|Reviewed|Request|Tier|Summary|Host|Checked|Non-blocking suggestions|Outside the supported setup"
-    r"|Checks still needed|New issues for the owner)\b",
+# A verdict's section names, flush left, maybe bold or a heading. Any other one ends the blocking findings, in whatever
+# order the reviewer wrote them.
+SECTION = re.compile(
+    r"^\ufeff?(?:#+[ \t]*)?[*_]*(?:(Blocking findings)|Verdict|Reviewed|Request|Tier|Summary|Host|Checked"
+    r"|Non-blocking suggestions|Outside the supported setup|Checks still needed|New issues for the owner)\b(.*)$",
     re.IGNORECASE,
 )
-FINDING_ID = re.compile(r"^[\s\d.)*_-]*(F\d+)\b")
+SECTION_REST = re.compile(r"[*_ \t]*(?:[:.\u2014\u2013]|$)[*_ \t]*(.*)$")  # without this, it's a sentence, not a section's name
+CODE_FENCE = re.compile(r"(`{3,})[^`]*$|(~{3,})")
+LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$")
+# The one ID a finding starts with, or, in older verdicts, the ID it's a narrower variant of. Two IDs, as in `F1 and F2`
+# or `F1-F3`, don't match.
+FINDING_ID = re.compile(
+    r"[*_]*(?:(?i:narrower variants? of)[ \t]+)?(F\d+)\b(?![-\u2013]\d|[\s,/&+*_\u2013-]*(?:[a-z]+[\s*_]+)?F\d)(.*)$")
 
 
 class Refused(Exception):
@@ -336,12 +344,60 @@ class Verdict:
     reviewed: dict[Key, set[str]] = field(default_factory=dict)
     request: str | None = None
     tier: str | None = None
-    findings: list[str] = field(default_factory=list)
+    findings: list[str] = field(default_factory=list)  # empty unless every open finding's ID is known
+
+
+def open_findings(body: str) -> list[str]:
+    """The ID of each finding under Blocking findings, once each, or [] unless they're sure to be all of them.
+
+    Each top-level list item, heading or bold paragraph there is a finding, and so is a plain paragraph that starts
+    like one, as in `F1. Title`. Any other plain paragraph, and text indented under a finding, is prose about the
+    findings. The list isn't sure to be complete if a finding doesn't start with one ID, if that prose holds an ID
+    that no finding starts with, or if a line can't be told from the start of another section.
+    """
+    found: set[str] = set()
+    mentioned: set[str] = set()
+    inside, fence, top = False, "", None
+    for raw in body.splitlines():
+        text = raw.strip()
+        if m := CODE_FENCE.match(text):
+            mark = m.group(1) or m.group(2)
+            if not fence:
+                fence = mark
+            elif text.startswith(fence) and not text.strip(fence[0]):
+                fence = ""
+            continue
+        if fence or not text:
+            continue
+        if (m := SECTION.match(raw)) and (inside or m.group(1)):
+            rest = SECTION_REST.match(m.group(2))
+            if not rest:
+                return []
+            inside = bool(m.group(1))
+            raw = text = rest.group(1)  # `Blocking findings: F1. Title`, or a note such as `none`
+        if not inside or not text:
+            continue
+        item, indent = LIST_ITEM.match(raw), len(raw) - len(raw.lstrip())
+        if item and top is None:
+            top = indent
+        m = FINDING_ID.match(item.group(1) if item else text.lstrip("# "))
+        entry = item or text.startswith(("#", "**", "__", "|"))
+        starts = m and (entry or re.match(r"[*_ \t]*[.:(\u00b7\u2014\u2013]", m.group(2)))
+        if indent > (top or 0):
+            if starts:
+                mentioned.add(m.group(1))
+        elif starts:
+            found.add(m.group(1))
+        elif entry:
+            return []
+        else:
+            mentioned.update(re.findall(r"\bF\d+\b", text))
+    return sorted(found, key=lambda f: int(f[1:])) if mentioned <= found and not fence else []
 
 
 def read_verdict(review: dict) -> Verdict:
-    v = Verdict(url=review.get("html_url") or "the latest verdict", commit_id=(review.get("commit_id") or "").lower())
-    inside = False
+    v = Verdict(url=review.get("html_url") or "the latest verdict", commit_id=(review.get("commit_id") or "").lower(),
+                findings=open_findings(review.get("body") or ""))
     for line in (review.get("body") or "").splitlines():
         if (m := VERDICT_LINE.match(line)) and v.outcome is None:
             # Exactly one of the two values, so the format's unfilled "APPROVE | CHANGES REQUESTED" doesn't approve.
@@ -352,12 +408,6 @@ def read_verdict(review: dict) -> Verdict:
             v.request = m.group(1).strip()
         elif (m := VERDICT_TIER.match(line)) and v.tier is None:
             v.tier = m.group(1).lower()
-        if m := FINDINGS_START.match(line):
-            inside, line = True, line[m.end():]
-        elif inside and FINDINGS_END.match(line):
-            inside = False
-        if inside and (m := FINDING_ID.match(line)) and m.group(1) not in v.findings:
-            v.findings.append(m.group(1))
     return v
 
 
@@ -549,7 +599,8 @@ def body_edited_at(issue: Key) -> str | None:
 def outstanding_risk(v: Verdict, tier: str) -> str:
     parts = []
     if v.outcome != "APPROVE":
-        parts.append(f"{', '.join(v.findings)} open in {v.url}" if v.findings else f"the blocking findings in {v.url}")
+        parts.append(f"{', '.join(v.findings)} open in {v.url}" if v.findings
+                     else f"every finding under Blocking findings in {v.url}")
     if RANK[v.tier] < RANK[tier]:
         parts.append(f"no review at the {tier} tier, since {v.url} came from the {v.tier} tier")
     return "; ".join(parts)
