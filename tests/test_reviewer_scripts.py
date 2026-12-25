@@ -1,5 +1,4 @@
-"""Tests for the reviewer skill's scripts, collect.py, check.py and deliver.py, and for the implementer's
-review_spec.py, which builds what the reviewer is given.
+"""Tests for the reviewer skill's scripts, collect.py, check.py and deliver.py.
 
 Run from the repo root:
 
@@ -23,11 +22,13 @@ import textwrap
 import unittest
 from pathlib import Path
 
+import test_merge_script as merge_tests
+import test_review_spec as spec_tests
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "skills" / "reviewer" / "scripts"
 COLLECT = SCRIPTS / "collect.py"
 DELIVER = SCRIPTS / "deliver.py"
-REVIEW_SPEC = ROOT / "skills" / "implementer" / "scripts" / "review_spec.py"
 FAKE_GH = Path(__file__).resolve().parent / "fake_gh.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "pr29-pass2"
 
@@ -410,16 +411,23 @@ class GivenRequestTests(RecordTestCase):
     and the reviewer copies the option from it to collect.py.
     """
 
-    REQUEST = "## Review request\n- Candidate: abc\n- Self-check: caf\u00e9 \u2014 it \"works\"\n\n- Tier: standard\n"
+    REQUEST = (f"## Review request\n- Change: https://github.com/{merge_tests.PR.replace('#', '/pull/')}\n"
+               f"- Candidate: {merge_tests.HEAD}\n- Contract: {merge_tests.ISSUE_URL}\n"
+               "- Self-check: caf\u00e9 \u2014 it \"works\"\n\n- Tier: standard\n")
     LINK = "https://github.com/acme/widgets/pull/7#issuecomment-20"
     VERDICT = "https://github.com/acme/widgets/pull/7#pullrequestreview-6173686335"
 
-    def spec(self, request: str = REQUEST, link: str = LINK) -> tuple[str, list[str]]:
-        """What the reviewer is given for this request, and the collector option in it."""
+    def spec(self, request: str = REQUEST) -> tuple[str, list[str]]:
+        """What the reviewer is given for this request, posted as LINK, and the collector option in it."""
         source, out = self.files / "request.md", self.files / "spec.md"
         source.write_text(request, encoding="utf-8", newline="")
-        r = run_script(REVIEW_SPEC, "--request", str(source), "--posted", link, "--out", str(out))
-        self.assertEqual(r.returncode, 0, r.stderr)
+        s = merge_tests.Scenario()
+        self.addCleanup(s.cleanup)
+        s.state.update(next_id=19, comments={})
+        self.assertEqual(s.comment(merge_tests.PR, request.replace("\r\n", "\n"), "2026-01-01T14:00:00Z"), self.LINK)
+        r = spec_tests.run_spec(s, "--pr", merge_tests.PR, "--contract", merge_tests.ISSUE, "--request", str(source),
+                                "--posted", self.LINK, "--out", str(out))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         spec = out.read_bytes().decode("utf-8")
         option, = [line.partition(": ")[2] for line in spec.splitlines() if line.startswith("Collector option: ")]
         return spec, shlex.split(option)
@@ -448,25 +456,6 @@ class GivenRequestTests(RecordTestCase):
         self.assertEqual((blank, rest), ("", self.REQUEST))
         self.assertEqual(len(option), 3)
         self.assertRegex(option[2], r"^[0-9a-f]{64}$")
-
-    def test_the_spec_needs_a_link_to_a_comment_and_a_request(self):
-        for request, link, why in ((self.REQUEST, "https://github.com/acme/widgets/pull/7", "isn't a link to a comment"),
-                                   ("\n", self.LINK, "is empty")):
-            with self.subTest(why=why):
-                source, out = self.files / "request.md", self.files / "spec.md"
-                source.write_text(request, encoding="utf-8")
-                r = run_script(REVIEW_SPEC, "--request", str(source), "--posted", link, "--out", str(out))
-                self.assertNotEqual(r.returncode, 0)
-                self.assertIn(why, r.stderr)
-                self.assertFalse(out.exists())
-
-    def test_the_implementer_skill_launches_the_reviewer_on_the_spec_this_builds(self):
-        skill = (ROOT / "skills" / "implementer" / "SKILL.md").read_text(encoding="utf-8")
-        launch, = [block for block in skill.split("```") if "--name review-pr-<N>-pass1" in block]
-        build, start = launch.split("orca orchestration worker-start")
-        self.assertIn("/scripts/review_spec.py --request <request.md> --posted <the comment's link> --out <review-spec.md>",
-                      build)
-        self.assertIn("--spec-file <review-spec.md>", start)
 
     def test_an_exact_copy_of_the_given_request_shows_as_a_link(self):
         self.post(self.REQUEST)

@@ -93,11 +93,14 @@ It applies the merge's check rule (`references/after-merge.md`) to the head, so 
 Fill in this request in a file, and post it on the pull request with `gh pr comment <N> --repo <owner>/<repo> --body-file <request.md>`, which prints the comment's link. Then start the reviewer that the Roles section names as a supervised Orca worker in a workspace of its own, and give it only the request. It reads everything else itself, which keeps the review independent. Build what it gets from the same file, with this skill's script. That adds the comment's link, so the verdict can name the request it answers, and the request's digest, so the reviewer's packet doesn't repeat it:
 
 ```sh
-uv run <this skill's folder>/scripts/review_spec.py --request <request.md> --posted <the comment's link> --out <review-spec.md>
+uv run <this skill's folder>/scripts/review_spec.py --pr <owner>/<repo>#<N> --contract <owner>/<repo>#<issue> \
+  --request <request.md> --posted <the comment's link> --out <review-spec.md>
 orca orchestration worker-start --agent <reviewer agent id> --model <model> --effort <effort> \
   --worktree new-child --name review-pr-<N>-pass1 --display-name "Reviewer: PR #<N> pass 1" \
   --spec-file <review-spec.md>
 ```
+
+The script first checks the posted request by the merge script's rules, so a request the merge would refuse never costs a review. Give `--pr` once for each pull request in the change, and `--contract none` with no issue. Start the reviewer only if it ends `wrote`. Otherwise it leaves no spec, and its `next:` line says what to do.
 
 `<N>` is the pull request number, and each re-review (`references/respond-to-review.md`) raises the pass number in both names. The agent id, model and effort are the ones you chose above, and `orca agent installed` lists the ids. Then end your turn. Orca wakes you with the worker's report, which carries the verdict the reviewer also posts on the pull request. Orca keeps a worker in a new workspace open after it reports (its start receipt says `keptOpen: true`), so release it once the report arrives: `orca orchestration worker-release --dispatch <dispatch id>`. The "Delete released orchestration worker workspaces" rule then removes its workspace once it goes quiet.
 
@@ -131,7 +134,7 @@ Hand the request to the owner instead only for a major reason:
 - Change: <pull request link, or repo path and branch if uncommitted>
 - Base: <revision, or "empty" for a new repo>   Candidate: <full commit id, or "working tree">
 - Previous candidate: <re-reviews only: the Candidate of the request that the last verdict answered, and that request's Base>
-- Contract: <issue link, or with no issue, "No issue." and then the acceptance criteria and the `Tier:` and `Blast radius:` lines, with the tier standard>
+- Contract: <the issue's link and no other issue's, or with no issue, "No issue." and then the acceptance criteria and the `Tier:` and `Blast radius:` lines, with the tier standard>
 - Tier: <routine | standard: the tier you chose the reviewer for, above>
 - Verification: <commands, and which ones you ran on which host>
 - Self-check: <each changed behavioural assumption with the outcome you observed, and each place that restates or depends on what changed, with what it now does; on a re-review, you may point to the responses in Review history instead of repeating them>

@@ -186,6 +186,11 @@ def norm(k: Key | None) -> Key | None:
     return None if k is None else (k[0].lower(), k[1].lower(), k[2])
 
 
+def contract_key(ref: str, pr: Key) -> Key | None:
+    """The contract issue --contract names, in this pull request's repo unless it says otherwise, or None for `none`."""
+    return None if ref.strip().lower() == "none" else key(*parse_ref(ref, f"{pr[0]}/{pr[1]}"))
+
+
 def show(k: Key | None) -> str:
     return "none" if k is None else f"{k[0]}/{k[1]}#{k[2]}"
 
@@ -484,6 +489,34 @@ def request_tier(body: str) -> str | None:
     return None
 
 
+def read_request(found: dict, contract: Key | None, pr: Key) -> tuple[str, str]:
+    """The commit a posted review request names as this pull request's candidate, and the request's tier.
+
+    Refuses a request that doesn't name this contract, one full candidate and a tier. The merge reads the request a
+    verdict answers with it, and review_spec.py each new request before its review starts, so both apply one rule.
+    """
+    where = found.get("html_url") or "the comment"
+    named = request_contract(rendered_lines(found, "the review request"))
+    if named == "missing":
+        raise Refused(f"the review request, {where}, has no Contract: field")
+    if named == "ambiguous":
+        raise Refused(f"the review request, {where}, links more than one issue in its Contract: field; keep the "
+                      "contract issue there and link any other issue in another field")
+    if named == "unlinked":
+        raise Refused(f"the review request, {where}, links no issue in its Contract: field, and doesn't start it "
+                      "with \"No issue\"")
+    if norm(named) != norm(contract):
+        raise Refused(f"the review request, {where}, names the contract {show(named)}, not {show(contract)}")
+    body = found.get("body") or ""
+    candidate = request_candidate(body, pr)
+    if candidate is None:
+        raise Refused(f"the review request, {where}, doesn't name one full candidate commit for {show(pr)}")
+    tier = request_tier(body)
+    if tier is None:
+        raise Refused(f"the review request, {where}, has no Tier: field")
+    return candidate, tier
+
+
 def change_of(pr: Key, v: Verdict) -> set[Key]:
     """The pull requests in this change: this one and each one the verdict reviewed with it."""
     return {norm(pr), *v.reviewed}
@@ -517,29 +550,13 @@ def check_verdict(pr: Key, head: str, contract: Key | None, login: str) -> Verdi
         raise Refused(f"the latest verdict, {v.url}, has no Tier: line")
 
     body_comment, _ = comment(v.request, "the review request the verdict links", login, change_of(pr, v))
-    body = body_comment.get("body") or ""
     where = body_comment.get("html_url") or v.request
-    named = request_contract(rendered_lines(body_comment, "the review request"))
-    if named == "missing":
-        raise Refused(f"the review request, {where}, has no Contract: field")
-    if named == "ambiguous":
-        raise Refused(f"the review request, {where}, links more than one issue in its Contract: field")
-    if named == "unlinked":
-        raise Refused(f"the review request, {where}, links no issue in its Contract: field, and doesn't start it "
-                      "with \"No issue\"")
-    if norm(named) != norm(contract):
-        raise Refused(f"the review request, {where}, names the contract {show(named)}, not {show(contract)}")
-    candidate = request_candidate(body, pr)
-    if candidate is None:
-        raise Refused(f"the review request, {where}, doesn't name one full candidate commit for {show(pr)}")
+    candidate, tier = read_request(body_comment, contract, pr)
     if candidate != commit:
         raise Refused(f"the review request, {where}, names {candidate} as {show(pr)}'s candidate, not the reviewed {commit}")
-    tier = request_tier(body)
-    if tier is None:
-        raise Refused(f"the review request, {where}, has no Tier: field")
     if tier != v.tier:
         raise Refused(f"the review request, {where}, names the {tier} tier, but the verdict says {v.tier}")
-    print(f"review request: {where}, contract {show(named)}, candidate {candidate}, {tier} tier")
+    print(f"review request: {where}, contract {show(contract)}, candidate {candidate}, {tier} tier")
     return v
 
 
@@ -1111,8 +1128,7 @@ def main() -> int:
         if not a.checks_only and not a.quick:
             if not a.contract:
                 p.error("--contract is required, unless you pass --checks-only")
-            if a.contract.strip().lower() != "none":
-                contract = key(*parse_ref(a.contract, f"{pr[0]}/{pr[1]}"))
+            contract = contract_key(a.contract, pr)
     except SystemExit as e:
         if isinstance(e.code, str):
             print(e.code, file=sys.stderr)
