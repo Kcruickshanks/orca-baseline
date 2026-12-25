@@ -16,6 +16,7 @@ State lives in the JSON file named by FAKE_ORCA_STATE, which the tests build:
 - rename: "ok", or "fail" to refuse a display name given to `orca worktree set`, which also sets a workspace's
   `--workspace-status`, as the implementer marks its workspace done.
 - root: the folder a new workspace's path starts with, C:/orca unless set.
+- stopped: true while Orca isn't running, which only `orca status --json` shows here.
 - next_op: a counter for operation ids, which have Orca's shape: 13 digits, a hyphen, 32 hex digits.
 
 A launch's reply has Orca 1.4.292's shape: `worktree create --agent` puts it under result.launch, beside
@@ -123,6 +124,9 @@ def main(argv: list[str], cwd: str | None = None) -> int:
     state["log"].append({"argv": argv, "cwd": cwd})
     try:
         f = flags(argv[2:])
+        if argv[:1] == ["status"]:
+            return say({"id": "local-status", "ok": True,
+                        "result": {"runtime": {"reachable": not state.get("stopped", False)}}})
         if argv[:2] == ["worktree", "current"]:
             if not state.get("current"):
                 return error("selector_not_found", "No Orca workspace contains this folder.")
