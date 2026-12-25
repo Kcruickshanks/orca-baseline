@@ -28,7 +28,9 @@ It counts only reviews and comments by the account gh is logged in as. In order:
    link is the pass-limit report the implementer posted on a pull request in
    this change, with a `Commit:` line naming this pull request, that commit and
    the current tier, posted after the tier's latest change and after any edit
-   to the issue's body or comments. It posts the acceptance once.
+   to the issue's body or comments. It posts the acceptance once, with the ID of
+   each finding the verdict left open. If it can't be sure it read every one, it
+   points to the verdict's whole Blocking findings section instead.
 5. It refuses unless the required checks succeeded on the head, in the latest
    pull-request run of each workflow and in that run's latest attempt. It reads
    the one `Required checks:` line in AGENTS.md on the base branch: check names
@@ -144,14 +146,23 @@ CLOSING = re.compile(
     r"(?:https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+|[\w.-]+/[\w.-]+#\d+|#\d+)\b",
     re.IGNORECASE,
 )
-FINDINGS_START = re.compile(r"^\W*Blocking findings\W*", re.IGNORECASE)
-# Any other field of the verdict format ends the blocking findings, in whatever order the reviewer wrote them.
-FINDINGS_END = re.compile(
-    r"^\W*(Verdict|Reviewed|Request|Tier|Summary|Host|Checked|Non-blocking suggestions|Outside the supported setup"
-    r"|Checks still needed|New issues for the owner)\b",
-    re.IGNORECASE,
-)
-FINDING_ID = re.compile(r"^[\s\d.)*_-]*(F\d+)\b")
+# How open_findings reads a verdict. First, a line that might start a section, whatever its marks or indent, which are
+# gone by then. Then a line that surely starts the findings, and one that surely ends them: the title of either section
+# that has followed them, alone on its line or with `none`, because `Checked: Windows only.` may be a note on a finding.
+SECTION = re.compile(
+    r"(?:\d+ )?(blocking findings|verdict|reviewed|request|tier|summary|host|checked|non ?blocking suggestions"
+    r"|outside the supported setup|checks still needed|new issues for the owner)\b")
+STARTS = re.compile(r"(?:#+ +)?[*_]*Blocking findings[*_ ]*(?:[:.\u2014\u2013]|$)", re.IGNORECASE)
+ENDS = re.compile(r"(?:#+ +)?[*_]*(?:Checked|Non-?blocking suggestions)[*_ ]*:?[*_ ]*(?:none\.?)?[*_ ]*$", re.IGNORECASE)
+ITEM = re.compile(r"((?:([-*+])|(\d+)([.)])) +)(.*)$")
+# The rest read text without *, _ and `. A finding starts with its ID, or, in older verdicts, with the ID it's a narrower
+# variant of. The other two are ways to name findings without giving each ID: `F4-F7`, and `F4, 5 and 7`.
+LEAD = re.compile(r"(?:(?i:narrower variants? of) +)?(F\d+)\b(?: *\(narrower variant of F\d+\))?(.*)$")
+CLOSED = re.compile(r"\W*(?:(?:is|are|was|has been|now|already)\W+)*(?:resolved|fixed|closed|addressed|withdrawn)\b", re.IGNORECASE)
+NAMED = re.compile(r"\b(?:F|findings?)[ #-]?(\d+)\b", re.IGNORECASE)
+TO = r"[-\u2010-\u2015~\u2026\u2192]|\.{2,3}|\b(?:up +)?(?:to|thru|through|until)\b"
+RANGE = re.compile(rf"\bF(\d+)[\s,]*(?:{TO})[\s,]*F(\d+)\b", re.IGNORECASE)
+SHORTENED = re.compile(rf"{NAMED.pattern}\s*(?:(?:{TO}|[,;/&+(]|\b(?:and|or|plus)\b)\s*){{1,3}}\d", re.IGNORECASE)
 
 
 class Refused(Exception):
@@ -336,12 +347,70 @@ class Verdict:
     reviewed: dict[Key, set[str]] = field(default_factory=dict)
     request: str | None = None
     tier: str | None = None
-    findings: list[str] = field(default_factory=list)
+    findings: list[str] = field(default_factory=list)  # empty unless every open finding's ID is known
+
+
+def section_name(line: str) -> str | None:
+    m = SECTION.match(re.sub(r"[\W_]+", " ", line).strip().lower())
+    return m.group(1).replace("nonb", "non b") if m else None
+
+
+def open_findings(body: str) -> list[str]:
+    """The ID of each finding under Blocking findings, once each, or [] unless they're sure to be all of them.
+
+    They're sure when every ID the section names, in whatever words, starts a finding of its own there, and when every
+    line has one reading: the findings are either one list, with nothing between its items but text indented under them,
+    or paragraphs that start like `**F1. Title.**`. Anything else gives [], so an ID that only the evidence mentions
+    never counts as open, and never hides that it might be.
+    """
+    lines = body.lstrip("\ufeff").expandtabs(4).splitlines()
+    names = [section_name(line) for line in lines]
+    start = names.index("blocking findings") if "blocking findings" in names else len(lines)
+    end = next((i for i in range(start + 1, len(lines)) if names[i]), None)
+    if end is None or not (STARTS.match(lines[start]) and ENDS.match(lines[end])) or any(
+            names.count(names[i]) > 1 for i in (start, end)):
+        return []
+    found: set[str] = set()
+    said = [lines[start]]
+    kind, number, hang, under = "", None, None, False  # hang: how far an item's own text is indented
+    for line in lines[start + 1:end]:
+        text, wrapped, under = re.sub(r"[*_`]", "", line), under, bool(line.strip())
+        if not under or (hang and len(line) - len(line.lstrip()) >= hang):
+            said.append(text)
+            continue
+        if item := ITEM.match(line):
+            mark, n = item.group(2) or item.group(4), item.group(3) and int(item.group(3))
+            lead = LEAD.match(re.sub(r"[*_`]", "", item.group(5)))
+            if not lead or (kind and (mark != kind or (n is not None and n != number + 1))):
+                return []  # no ID, or a wrapped line that only looks like an item
+            kind, number, hang = mark, n, len(item.group(1))
+        else:
+            title = re.sub(r"^#+ +", "", text)
+            lead = None if wrapped else LEAD.match(title)
+            if kind not in ("", "paragraph"):
+                return []
+            if lead and re.match(r" *[.:(\u00b7\u2014\u2013]", title[lead.end(1):]):
+                kind = "paragraph"
+            elif line[0].isalnum() and re.search(r"[.!?][\"')\]\u2019\u201d]*$", text.rstrip()):
+                lead = None  # prose about the findings
+            else:
+                return []
+        if lead:
+            if CLOSED.match(lead.group(2)):
+                return []
+            found.add(lead.group(1))
+        said.append(lead.group(1) + lead.group(2) if lead else text)
+    text = "\n".join(said)
+    spans = [sorted((int(a), int(b))) for a, b in RANGE.findall(text)]
+    if (SHORTENED.search(text) or {f"F{n}" for n in NAMED.findall(text)} - found
+            or any(f"F{n}" not in found for a, b in spans for n in range(a, b + 1))):
+        return []
+    return sorted(found, key=lambda f: int(f[1:]))
 
 
 def read_verdict(review: dict) -> Verdict:
-    v = Verdict(url=review.get("html_url") or "the latest verdict", commit_id=(review.get("commit_id") or "").lower())
-    inside = False
+    v = Verdict(url=review.get("html_url") or "the latest verdict", commit_id=(review.get("commit_id") or "").lower(),
+                findings=open_findings(review.get("body") or ""))
     for line in (review.get("body") or "").splitlines():
         if (m := VERDICT_LINE.match(line)) and v.outcome is None:
             # Exactly one of the two values, so the format's unfilled "APPROVE | CHANGES REQUESTED" doesn't approve.
@@ -352,12 +421,6 @@ def read_verdict(review: dict) -> Verdict:
             v.request = m.group(1).strip()
         elif (m := VERDICT_TIER.match(line)) and v.tier is None:
             v.tier = m.group(1).lower()
-        if m := FINDINGS_START.match(line):
-            inside, line = True, line[m.end():]
-        elif inside and FINDINGS_END.match(line):
-            inside = False
-        if inside and (m := FINDING_ID.match(line)) and m.group(1) not in v.findings:
-            v.findings.append(m.group(1))
     return v
 
 
@@ -549,7 +612,8 @@ def body_edited_at(issue: Key) -> str | None:
 def outstanding_risk(v: Verdict, tier: str) -> str:
     parts = []
     if v.outcome != "APPROVE":
-        parts.append(f"{', '.join(v.findings)} open in {v.url}" if v.findings else f"the blocking findings in {v.url}")
+        parts.append(f"{', '.join(v.findings)} open in {v.url}" if v.findings
+                     else f"every finding under Blocking findings in {v.url}")
     if RANK[v.tier] < RANK[tier]:
         parts.append(f"no review at the {tier} tier, since {v.url} came from the {v.tier} tier")
     return "; ".join(parts)

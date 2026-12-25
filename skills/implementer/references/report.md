@@ -30,7 +30,8 @@ Leave out `--label agent-ready` for an issue that doesn't qualify.
 
 ```text
 PR #<N> is approved and ready to merge.
-Your calls: <each judgment call that changes behaviour, as a question with a recommended answer, or "none">
+Your calls: <each judgment call that changes behaviour and is still the owner's to make, as a question with a recommended answer, or "none">
+Settled: <each one already decided, as a statement, with the owner's words linked or your reason, one line each, or "none">
 Filed: #<n> <title> (agent-ready)   (one line each, or "none")
 Notes: <one line each, or "none">
 Other hosts: <exact check still needed, or "none">
@@ -41,10 +42,15 @@ Next up:
 Reply "merge, go" to start #<n>, "merge, start #<m>" for another, or "merge" to start nothing more.
 ```
 
-- **Your calls**: for example, how you read an ambiguous criterion.
+- **Your calls**: only what the owner's answer still decides, for example, how you read an ambiguous criterion.
+- **Settled**: a decision the owner already gave, or a choice they left to you. A choice that changes behaviour and that they didn't leave to you stays under Your calls.
 - **Filed**: each issue you filed, with its link. Only an issue with the label gets `(agent-ready)`.
 - **Notes**: the notes from every pass, yours and the reviewer's, each narrower variant, with the finding it narrows and the pass that found it, each Markdown file the change adds, with the reason the pull request gives, and each pick Next up left out as started.
 - **Merging starts**: first run the query in step 4 of `after-merge.md` for the oldest open `agent-ready` issue in this repo. If it finds one, `Merging starts #<n>.` replaces the Next up block, and the last line reads `Reply "merge", or "merge, hold #<n>".` The owner may also remove the label. If it finds none, rank Next up (below).
+
+**Decided ahead of time.** The owner may give a decision before this report, in writing, on the issue, on the pull request or to you, such as "treat this as my merge once the review approves and the checks pass". That's their answer, so don't ask for it again: put it under Settled, and say where they gave it. Words from any other account aren't the owner's. It covers only what it names, and only while each condition it sets holds. Everything else still goes to the owner, such as accepting a commit that isn't approved at the pass limit.
+
+When it covers this merge, post the report on the pull request, with `Merging now, as you decided in <where>.` in place of the last line, and go on to `after-merge.md` without waiting. That merge starts no other work unless the decision names it, so use the Next up block, even when an `agent-ready` issue is open.
 
 Post the Merging starts line or the Next up block on the pull request too, where `after-merge.md` reads it. Open the pull request's diffs in an Orca browser tab in your workspace, ready for the owner, with `orca tab create --url <pull request link>/files --worktree <id>`, and mark the workspace unread.
 
@@ -70,4 +76,4 @@ Commit: <owner>/<repo>#<N> at <full commit id>, <routine | standard> tier   (one
 Your calls: 1. Accept it as is, move the open findings to a follow-up issue, or change the criteria? Recommended: <option>, because <reason>.
 ```
 
-Each `Commit:` line names the pull request's head, which is the commit the owner would accept, and the issue's current tier. Number any other judgment calls after that one. Post the whole report on the pull request before you send it, and send the owner its link: if the owner accepts, the merge script cites that comment as the decision and checks that it names the exact commit at the current tier (`after-merge.md`). Either way, the owner decides any follow-ups at merge time.
+Each `Commit:` line names the pull request's head, which is the commit the owner would accept, and the issue's current tier. Number any other open calls after that one, and keep what's decided under Settled. Post the whole report on the pull request before you send it, and send the owner its link: if the owner accepts, the merge script cites that comment as the decision and checks that it names the exact commit at the current tier (`after-merge.md`). Either way, the owner decides any follow-ups at merge time.
