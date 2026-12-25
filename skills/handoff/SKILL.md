@@ -78,7 +78,6 @@ uv run <this skill's folder>/scripts/start.py --repo <owner>/<repo> --pick <N> -
 - `--pick` is the issue number, or `"<N> item <k>"` for an unfiled item of tracking issue `<N>`, which needs no topic. `<topic>` is a few words joined by hyphens, such as `export-csv`.
 - A start that the owner's merge reply authorizes adds `--from-pr` with the merged pull request's link, and the claim of an `agent-ready` issue adds `--claim-label agent-ready`, which starts it only while it's the oldest open issue with that label (the implementer's `references/after-merge.md`). Any other start comes from your workspace.
 - The new workspace starts from the latest `main` as a top-level workspace, named `<N>-<topic>`, on the branch `feat/<N>-<topic>` for an implementer (`--type fix` or another type replaces `feat`), with the display name `<Role>: #<N> <topic>`, or `Coordinator: #<N> item <k>` for an item.
-- `--dry-run` shows what it would do and changes nothing.
 
 It records the start on the pick's issue before it launches, refuses a second start of the same pick and role, and records whether the start was confirmed, failed or is unknown (README, "How a start is recorded"). Report its result line, the last line before any `next:` line:
 
@@ -88,6 +87,8 @@ It records the start on the pick's issue before it launches, refuses a second st
 - `start failed:` (exit 4): Orca refused the launch and nothing was created. Report the error.
 
 Never start the same pick another way after any of these, because that second launch is what the command prevents.
+
+**An issue that must wait for another to merge**, when the owner approved that exact pair: `scripts/start_after_merge.py` starts it with no chat waiting. Follow its `--help`.
 
 **Continuing the same work** in an existing workspace, such as this one, launches the agent there, keyed by the link to the task-state comment from step 2. It adds no start record, because the first start's record still covers it. Run it from that workspace; run again with the same link, it never launches a second agent, and its result lines read as above.
 
@@ -104,7 +105,7 @@ orca worktree create --repo name:<repo> --name <topic> [--branch <branch>] --bas
 orca worktree set --worktree <id> --display-name "<Role>: <topic>"
 ```
 
-Never paste the prompt into that command: inside double quotes, the shell runs whatever is in backticks and expands `$`, so the role name in backticks would be lost or run as a command. The command reads the file in a POSIX shell. In PowerShell, use `--prompt (Get-Content -Raw -Encoding UTF8 -LiteralPath <prompt-file>)` instead; without `-Encoding UTF8`, Windows PowerShell 5.1 misreads non-ASCII characters. It also drops double quotes inside a program's arguments, so leave them out of the prompt.
+Never paste the prompt into that command: inside double quotes, the shell runs whatever is in backticks and expands `$`. The command reads the file in a POSIX shell. In PowerShell, use `--prompt (Get-Content -Raw -Encoding UTF8 -LiteralPath <prompt-file>)` instead; without `-Encoding UTF8`, Windows PowerShell 5.1 misreads non-ASCII characters. It also drops double quotes inside a program's arguments, so leave them out of the prompt.
 
 A `Starting` or `Started` record marks the pick it names as started, and only that pick: one for `#18 item 5` doesn't mark item 6. A `Start failed` record doesn't. A ranking of next issues leaves out a pick with one for an implementer, and a pick that needs scoping if it has one for a coordinator, using the command's `--list-started` (the implementer's `references/report.md`). It lists each pick it leaves out, so a record whose session has ended can't hide work.
 

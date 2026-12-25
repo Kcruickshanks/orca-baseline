@@ -191,6 +191,31 @@ A continuation, which launches an agent in an existing workspace, keeps its reco
 
 A `Start failed` comment after a claim leaves the `agent-ready` label off, so the issue can't start twice. Put the label back to let the next merge start it.
 
+## Start one issue after another merges
+
+When you approve two issues in a row, a chat has to be there when the first merges, to start the second. If that chat is gone, the second waits for you. `skills/handoff/scripts/start_after_merge.py` closes that one gap. It's an alarm clock set for one appointment: it waits for the issue you name to merge, starts the one other issue you name, and is then over. Nothing uses it unless you or an agent you tell arms it.
+
+Say #11 is in progress and you've approved #12 to follow it. Run these from any folder on the computer that runs Orca, with `<skill>` as this checkout's `skills/handoff/scripts`:
+
+```sh
+gh label create start-after-merge --force --repo <owner>/<repo> --description "May start once, after the issue its armed plan names merges"
+gh issue edit 12 --repo <owner>/<repo> --add-label start-after-merge
+uv run <skill>/start_after_merge.py arm --repo <owner>/<repo> --after 11 --start 12 --hours 24 --topic <topic> \
+  --agent <agent id> --model <model> --effort <effort> --prompt-file <prompt-file>
+uv run <skill>/start_after_merge.py watch --repo <owner>/<repo> --start 12 --detach
+```
+
+Add `--dry-run` to `arm` first to see what it would do. `status` shows the plan, its last check and whether a watcher runs, and `cancel --repo <owner>/<repo> --start 12` ends it; so does taking the label off. After a restart, run the same `watch` line again: the plan is saved on the computer, so no chat needs to remember it. `--help` gives the rest, including `check`, a single check for a scheduler of your own.
+
+It starts #12 only when GitHub shows that a pull request merged to `main` closed #11 and that the project's required checks passed on the merge commit, and while #12 is open with its label. #11 closed by hand, a failed or cancelled check, or a missing label stops it with the reason. The start itself goes through the start command above, so a rerun never launches #12 twice. Arming comments on #11, which tells its implementer to leave #12 alone.
+
+Its limits:
+
+- The computer must be on, awake and signed in, with Orca running. Nothing can start #12 from a computer that's off.
+- It tells nobody when it stops early. `status` and the plan's `watch.log` say why.
+- The required checks must also run on pushes to `main`. If a later merge cancels #11's run there, rerun that run, then run `watch` again.
+- The launch settings are the ones you armed. If #12's tier changes, cancel and arm again.
+
 ## Change a skill
 
 Edit `skills/<name>/SKILL.md`, commit, push, and pull on your other machines. A skill can carry scripts in its own folder, as the reviewer's, the implementer's and `handoff`'s `scripts/` do; they follow the same rules as `scripts/`, and their tests in `tests/` run with `uv run --no-project --with PyYAML==6.0.4 python -m unittest discover -s tests -v`, which also runs the skill checks. Keep skills project-neutral. This setup is for Orca, so skills may assume Orca and use its CLI. They never name an agent tool or model, because which tool plays each role, on which model, belongs in each project's Roles section. Project commands belong in each project's `AGENTS.md`.
