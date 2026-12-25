@@ -167,6 +167,7 @@ class Run:
     merged: str | None = None
     checkout: str | None = None
     started: str | None = None
+    starts: list[str] = field(default_factory=list)  # the result line of each run of the start command
     start_code: object = None
     done: bool = False
     asks: list[str] = field(default_factory=list)
@@ -177,7 +178,8 @@ class MergeStep:
 
     `starts` is what the pull request carries: "merging" for a `Merging starts #9.` line, or "next" for a Next up
     block whose top pick is `#9 ...: Needs you to scope it`, which the owner's "merge, go" picks. The step takes the
-    pick and role from nothing else, and looks at the queue only while no start of #9 is recorded.
+    pick and role from nothing else, and leaves every other decision, such as whether #9 is still the oldest
+    `agent-ready` issue, to the start command. It runs that again once when its `next:` line says to.
     """
 
     def __init__(self, starts: str) -> None:
@@ -229,18 +231,6 @@ class MergeStep:
                 self.git.land()
         return code, stdout.getvalue()
 
-    def gh(self, *args: str):
-        """One gh call against the issues' fake, as the step makes it, and the JSON it prints."""
-        s = self.start_side
-        s.gh_path.write_text(json.dumps(s.gh), encoding="utf-8")
-        out = io.StringIO()
-        with mock.patch.dict(os.environ, {"FAKE_GH_STATE": str(s.gh_path)}), contextlib.redirect_stdout(out):
-            code = start_tests.fake_gh.main(list(args))
-        s.gh = json.loads(s.gh_path.read_text(encoding="utf-8"))
-        if code != 0:
-            raise AssertionError(f"fake gh {args} failed")
-        return json.loads(out.getvalue())
-
     def link(self) -> str:
         """`gh pr view <N> --repo <owner>/<repo> --json url --jq .url`, against the pull request's fake."""
         m = self.merge_side
@@ -276,20 +266,13 @@ class MergeStep:
             role, claim = "coordinator", False  # the block's line says "Needs you to scope it"
         s.prompt.write_text(f"Run the {role} skill for https://github.com/{REPO}/issues/9\n", encoding="utf-8")
         args = {"pick": "9", "role": role, "topic": "follow-up", "from_pr": self.link(), "claim": claim}
-        if self.starts == "merging":
-            dry = s.start("--dry-run", **args)
-            if result(dry).startswith("dry run: would record the start"):  # nothing has started #9: check the queue
-                oldest = self.gh("issue", "list", "--repo", REPO, "--label", LABEL, "--state", "open",
-                                 "--search", "sort:created-asc", "--limit", "1", "--json", "number,title")
-                if not oldest:
-                    run.started = "nothing: no agent-ready issue is open"
-                    return
-                if oldest[0]["number"] != 9:
-                    run.started = f"nothing: #{oldest[0]['number']} is the oldest agent-ready issue, not #9"
-                    return
-        out = s.start(**args)
-        if out.returncode == "crash":
-            raise Crash("stopped inside the start command")
+        for _ in range(2):
+            out = s.start(**args)
+            if out.returncode == "crash":
+                raise Crash("stopped inside the start command")
+            run.starts.append(result(out))
+            if out.stdout.strip().splitlines()[-1] != "next: run this again":
+                break
         run.started, run.start_code = result(out), out.returncode
         if out.returncode in (3, 4):
             run.asks.append(out.stdout.strip().splitlines()[-1])
@@ -398,10 +381,39 @@ class NormalMergeTests(MergeStepTestCase):
         step = self.step()
         step.start_side.add_issue(OLDER, labels=[LABEL])
         run = step.run()
-        self.assertEqual(run.started, "nothing: #3 is the oldest agent-ready issue, not #9")
+        self.assertEqual(run.started, "not started: the oldest open `agent-ready` issue is #3, not #9")
         self.assertEqual((step.launches(), step.records(), step.labels(PICK)), ([], [], [LABEL]))
-        self.assertNotIn("POST", sum(step.start_side.gh["log"], []), "the dry run posted a record")
+        self.assertNotIn("POST", sum(step.start_side.gh["log"], []), "the refused claim posted a record")
         self.assertOnce(step)
+
+    def test_one_failed_read_never_starts_the_named_issue_ahead_of_an_older_one(self):
+        # #87: the step's first read of #9's records fails once, while an older issue holds the label.
+        step = self.step()
+        step.start_side.add_issue(OLDER, labels=[LABEL])
+        step.start_side.gh["fail"]["read_once"] = 1
+        run = step.run()
+        self.assertEqual((step.launches(), step.records(), step.labels(PICK)), ([], [], [LABEL]), run)
+        self.assertTrue(run.starts[0].startswith("not started: couldn't read the comments on #9"), run)
+        self.assertEqual(run.starts[1:], ["not started: the oldest open `agent-ready` issue is #3, not #9"])
+        self.assertNotIn("POST", sum(step.start_side.gh["log"], []))
+        self.assertOnce(step)
+
+    def test_a_queue_that_cannot_be_read_starts_nothing_until_it_can(self):
+        for older in (True, False):
+            with self.subTest(older=older):
+                step = self.step()
+                if older:
+                    step.start_side.add_issue(OLDER, labels=[LABEL])
+                step.start_side.gh["fail"]["queue"] = "error"
+                run = step.run()
+                self.assertTrue(run.starts[0].startswith("not started: couldn't read which open `agent-ready` issue is "
+                                                         "oldest"), run)
+                if older:
+                    self.assertEqual(run.started, "not started: the oldest open `agent-ready` issue is #3, not #9")
+                    self.assertEqual((step.launches(), step.records(), step.labels(PICK)), ([], [], [LABEL]))
+                else:
+                    self.assertStarted(step, run, "started:")
+                self.assertOnce(step)
 
     def test_an_issue_the_owner_held_starts_nothing(self):
         held_in_reply = self.step()
@@ -409,7 +421,7 @@ class NormalMergeTests(MergeStepTestCase):
         self.assertEqual(held_in_reply.run().started, "nothing: the owner held #9")
         held_by_label = self.step()
         held_by_label.start_side.gh["issues"][PICK]["labels"] = []
-        self.assertEqual(held_by_label.run().started, "nothing: #12 is the oldest agent-ready issue, not #9")
+        self.assertEqual(held_by_label.run().started, "not started: the oldest open `agent-ready` issue is #12, not #9")
         for step in (held_in_reply, held_by_label):
             self.assertEqual((step.launches(), step.records()), ([], []))
             self.assertNotIn("POST", sum(step.start_side.gh["log"], []))
