@@ -33,7 +33,7 @@ sys.path.insert(0, str(SCRIPTS))
 review_spec = merge_tests.load("review_spec", REVIEW_SPEC)
 import merge as merge_module  # noqa: E402  the copy review_spec.py imports
 
-EARLIER = f"Run the reviewer skill on this review request, posted at {ISSUE_URL}#issuecomment-1.\n\nan earlier request\n"
+EARLIER = review_spec.spec_text(f"{ISSUE_URL}#issuecomment-1", "## Review request\n\nAn earlier one.\n")
 OTHER, OTHER_HEAD = "acme/template#4", sha("template head")
 OTHER_ISSUE = "https://github.com/acme/widgets/issues/6"
 
@@ -75,7 +75,7 @@ class ReviewSpecTests(unittest.TestCase):
         """Build a spec for the request posted at `link`, from a file with its text, over an earlier spec."""
         link = link or self.s.request_url
         self.file.write_bytes((self.body(link) if text is None else text).encode("utf-8"))
-        self.out.write_text(EARLIER, encoding="utf-8")
+        self.out.write_text(EARLIER, encoding="utf-8", newline="")
         return run_spec(self.s, *(a for pr in prs for a in ("--pr", pr)), "--contract", contract,
                         "--request", str(self.file), "--posted", link, "--out", str(self.out), **how)
 
@@ -158,11 +158,11 @@ class ReviewSpecTests(unittest.TestCase):
 
     # --- a change with a companion pull request ---
 
-    def companions(self, *lines: str) -> str:
+    def companions(self, *lines: str, count: str = "2 pull requests.") -> str:
         self.s.add_pr(OTHER, OTHER_HEAD)
         lines = lines or (f"  - https://github.com/acme/widgets/pull/7. Base: {BASE}   Candidate: {HEAD}",
                           f"  - https://github.com/acme/template/pull/4. Base: {BASE}   Candidate: {OTHER_HEAD}")
-        return self.s.request(lines="- Change: 2 pull requests.\n" + "\n".join(lines) + "\n")
+        return self.s.request(lines=f"- Change: {count}\n" + "\n".join(lines) + "\n")
 
     def test_every_companion_is_checked_against_its_own_head(self):
         link = self.companions()
@@ -178,11 +178,21 @@ class ReviewSpecTests(unittest.TestCase):
             (f"  - {four}   Candidate: {OTHER_HEAD}", "names acme/template#4, but no --pr does"),
             (f"  - {four}   Candidate: {OTHER_HEAD[:7]}", "names acme/template#4, but no --pr does"),  # pass 1's F4
             (f"  - {four}", "names acme/template#4, but no --pr does"),
-            (f"- Companion: {four}", "covers 2 pull requests, but the command lists 1"),
+            (f"- Companion: {four}", "names acme/template#4, but no --pr does"),
             ("  - the template change", "covers 2 pull requests, but the command lists 1"),
+            # Pass 2's F4: a label before the link, and a second field in lower case. Then a link GitHub shows as code.
+            ("  - Companion: https://github.com/acme/template/pull/4", "names acme/template#4, but no --pr does"),
+            ("- change: https://github.com/acme/template/pull/4", "names acme/template#4, but no --pr does"),
+            ("  - Companion: `acme/template#4`", "names acme/template#4, but no --pr does"),
         ):
-            with self.subTest(other=other):
-                self.assertRefused(self.spec(self.companions(seven, other)), reason)
+            for count in ("2 pull requests.", "two pull requests.", "Two companion PRs:"):
+                if "covers" in reason and count[0] != "2":
+                    continue
+                with self.subTest(other=other, count=count):
+                    self.assertRefused(self.spec(self.companions(seven, other, count=count)), reason)
+        for count in ("two pull requests.", "Two companion PRs:", "these pull requests."):
+            with self.subTest(count=count):
+                self.assertRefused(self.spec(self.companions(seven, count=count)), "but the command lists 1")
         only_one = self.companions(f"  - https://github.com/acme/widgets/pull/7. Base: {BASE}   Candidate: {HEAD}")
         self.assertRefused(self.spec(only_one, (PR, OTHER)), "doesn't name one full candidate commit for acme/template#4")
         twice = self.companions(f"  - https://github.com/acme/widgets/pull/7. Base: {BASE}   Candidate: {HEAD}",
@@ -226,6 +236,28 @@ class ReviewSpecTests(unittest.TestCase):
         ):
             with self.subTest(extra=extra):
                 self.assertRefused(self.spec(self.s.comment(PR, body + extra, "2026-12-02T10:00:01Z")), reason)
+
+    def test_a_commit_beside_another_pull_request_is_refused(self):
+        # Pass 2's F3: a companion's head on the wrong line, beside its own pull request's or on a line of its own.
+        seven = f"  - https://github.com/acme/widgets/pull/7. Base: {BASE}   Candidate: {HEAD}"
+        four = f"  - https://github.com/acme/template/pull/4. Base: {BASE}   Candidate: {OTHER_HEAD}"
+        for lines in ((f"{seven}   Candidate: {OTHER_HEAD}", four), (seven, f"    Candidate: {OTHER_HEAD}", four),
+                      (seven, f"    candidate: {OTHER_HEAD}", four)):
+            with self.subTest(lines=lines):
+                self.assertRefused(self.spec(self.companions(*lines), (PR, OTHER)), f"names {OTHER_HEAD} as a candidate")
+
+    def test_the_wording_of_earlier_requests_is_accepted(self):
+        # PR #53's companion request, as the merge tests keep it, and phrases other requests here have used.
+        pair = merge_tests.TwoPullRequestTests("setUp")
+        pair.setUp()
+        self.addCleanup(pair.doCleanups)
+        self.s, link = pair.s, pair.s.request_url
+        self.file, self.out = self.s.dir / "request.md", self.s.dir / "review-spec.md"
+        self.assertReady(self.spec(link, (PR, OTHER)), link)
+        said = (f"- Known gaps: on GitHub at the candidate: 185 tests pass. Candidate: {HEAD[:7]}, as above. The other is "
+                "https://github.com/acme/template/pull/9.\n")
+        link = self.s.comment(PR, self.body(self.s.request()) + said, "2026-12-02T10:00:02Z")
+        self.assertReady(self.spec(link), link)
 
     def test_repeating_the_same_values_is_not_a_contradiction(self):
         # With no issue, the Contract field carries a Tier: line of its own beside the request's.
@@ -280,12 +312,12 @@ class ReviewSpecTests(unittest.TestCase):
         for change, reason in cases:
             with self.subTest(change=change):
                 self.file.write_text(self.body(self.s.request_url), encoding="utf-8")
-                self.out.write_text(EARLIER, encoding="utf-8")
+                self.out.write_text(EARLIER, encoding="utf-8", newline="")
                 args = [a for k, v in {**good, **change}.items() if v is not None for a in (k, v)]
                 self.assertRefused(run_spec(self.s, *args, "--out", str(self.out)), reason, code=2)
         self.assertRefused(self.spec(text="\n"), "is empty", code=2)
         self.file.write_bytes(b"\xff\xfe## Review request")
-        self.out.write_text(EARLIER, encoding="utf-8")
+        self.out.write_text(EARLIER, encoding="utf-8", newline="")
         args = [a for pair in good.items() for a in pair]
         self.assertRefused(run_spec(self.s, *args, "--out", str(self.out)), "request.md", code=2)
 
@@ -294,19 +326,23 @@ class ReviewSpecTests(unittest.TestCase):
         for args in (("--request", "--posted", self.s.request_url, "--out", str(self.out)),
                      ("--out", str(self.out), "--request"), (f"--out={self.out}", "--pr")):
             with self.subTest(args=args):
-                self.out.write_text(EARLIER, encoding="utf-8")
+                self.out.write_text(EARLIER, encoding="utf-8", newline="")
                 self.assertRefused(run_spec(self.s, "--contract", ISSUE, *args), "expected one argument", code=2)
 
-    def test_help_changes_nothing(self):
-        # Pass 1's F2.
+    def test_help_changes_nothing_and_launches_nothing(self):
+        # Pass 1's F2 and pass 2's F1: help leaves every file alone, and its exit code stops the joined launch.
         for text in (EARLIER, "my notes"):
             for flag in ("-h", "--help"):
-                self.out.write_text(text, encoding="utf-8")
-                self.assertEqual(run_spec(self.s, flag, "--out", str(self.out)).returncode, 0)
-                self.assertEqual(self.out.read_text(encoding="utf-8"), text)
+                with self.subTest(text=text[:8], flag=flag):
+                    self.out.write_text(text, encoding="utf-8", newline="")
+                    out = run_spec(self.s, "--pr", PR, flag, "--out", str(self.out))
+                    self.assertEqual(out.returncode, 2)
+                    self.assertIn("--contract CONTRACT", out.stdout)
+                    self.assertEqual(self.out.read_bytes().decode("utf-8"), text)
 
     def test_a_file_that_isnt_an_earlier_spec_is_kept(self):
-        # Pass 1's F2: a good command, a bad one, and one whose --out is the request file itself.
+        # Pass 1's F2: a good command, a bad one, and one whose --out is the request file itself. Pass 2's F2: a draft
+        # that starts like a spec, a spec someone edited, and a spec given as the request too.
         good = ("--pr", PR, "--contract", ISSUE, "--posted", self.s.request_url)
         self.file.write_text(self.body(self.s.request_url), encoding="utf-8", newline="")
         self.out.write_text("my notes", encoding="utf-8")
@@ -318,6 +354,15 @@ class ReviewSpecTests(unittest.TestCase):
                 self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
                 self.assertEqual(path.read_bytes(), before)
         self.assertIn("isn't an earlier spec", out.stderr)
+        for draft in (EARLIER.replace("Collector option:", "Note:"), EARLIER + "- my edit\n", EARLIER):
+            for path, args in ((self.out, (*good, "--request", str(self.file))), (self.file, (*good, "--request", str(self.file))),
+                               (self.file, (f"--request={self.file}", "--pr"))):
+                if draft == EARLIER and path == self.out:
+                    continue
+                with self.subTest(draft=draft[-20:], args=args):
+                    path.write_text(draft, encoding="utf-8", newline="")
+                    self.assertEqual(run_spec(self.s, *args, "--out", str(path)).returncode, 2)
+                    self.assertEqual(path.read_bytes().decode("utf-8"), draft)
 
     def test_no_file_beside_the_spec_is_overwritten(self):
         # The spec is written to a temporary file first, and even a request named like one must survive.
@@ -341,6 +386,13 @@ class ReviewSpecTests(unittest.TestCase):
         self.assertEqual([a for a in command if a.startswith("--")], ["--pr", "--contract", "--request", "--posted", "--out"])
         self.assertIn("--out <review-spec.md>", build)
         self.assertIn("--spec-file <review-spec.md>", start)
+
+    def test_every_field_of_the_skills_template_ends_the_change_field(self):
+        skill = (ROOT / "skills" / "implementer" / "SKILL.md").read_text(encoding="utf-8")
+        template, = [block for block in skill.split("```") if block.startswith("markdown\n## Review request")]
+        fields = [line[2:].split(":")[0] for line in template.splitlines() if line.startswith("- ")]
+        self.assertIn("Review history", fields)
+        self.assertEqual([f for f in fields if not review_spec.NEXT_FIELD.match(f"{f}: x")], ["Change", "Base"])
 
 
 if __name__ == "__main__":
