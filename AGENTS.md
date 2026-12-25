@@ -53,4 +53,4 @@ A Roles section with no tier table has its role settings treated as the standard
 
 ## Sessions
 
-One session, one goal. Before starting, tell the owner if a request starts a new goal: a different issue, a move from discussion to building, or new work after a hand-off. Say so too if the session has run long enough that early details may have been summarized away. Offer to run the `handoff` skill first. The owner decides; don't refuse the work. After a merge, the pull request holds the record, so don't offer a handoff: rank the next issues instead, and the owner's pick starts one.
+One session, one goal. Before starting, tell the owner if a request starts a new goal: a different issue, a move from discussion to building, or new work after a hand-off. Say so too if the session has run long enough that early details may have been summarized away. Offer to run the `handoff` skill first. The owner decides; don't refuse the work. After a merge, the pull request holds the record, so don't offer a handoff or rank the issues again: the report before the merge named what comes next, and the owner's reply decided what starts.

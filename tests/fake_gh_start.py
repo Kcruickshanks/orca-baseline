@@ -6,8 +6,7 @@ State lives in the JSON file named by FAKE_GH_STATE, which the tests build:
 - now: the created_at of a comment posted through the fake.
 - issues: "<owner>/<repo>#<N>" -> {state, title, labels (names), pull_request (true for a pull request), body}.
   `gh issue list --repo <repo> --label <name> --state open --search "sort:created-asc" --limit <n> --json
-  number,title` lists the open issues with that label, oldest (lowest number) first, as the implementer's merge
-  step queries them.
+  number,title` lists the open issues with that label, oldest (lowest number) first, as a claim queries them.
 - comments: "<owner>/<repo>#<N>" -> comments as the REST API lists them: {id, user, body, created_at, html_url}.
 - next_id: the id the next posted comment gets.
 - page_cap: the most items GitHub serves per page (100); a test lowers it to spread a listing over pages. A
@@ -16,9 +15,11 @@ State lives in the JSON file named by FAKE_GH_STATE, which the tests build:
 - fail: one failure per kind of call, each used up when it fires:
   - "post": "error" fails without landing; "lost" lands, then fails, as a lost reply does.
   - "patch": "error" fails without saving.
-  - "label": "error" fails with HTTP 502, without removing the label; "lost" removes it, then fails.
+  - "label": "error" fails with HTTP 502, without removing the label; "lost" removes it, then fails; "taken" finds
+    it gone, as when another session claims it just before.
+  - "queue": "error" fails the next `gh issue list`; any other text is what that call prints.
   - "delete": "error" fails without deleting.
-  - "read": <n> makes the n-th comment listing, and every later one, fail.
+  - "read": <n> makes the n-th comment listing, and every later one, fail; "read_once": <n> only the n-th.
 - rival: a comment the fake adds to an issue right after the next POST lands, as another session's start
   would: {"issue": "<owner>/<repo>#<N>", "body": ..., "created_at": ...}.
 
@@ -179,6 +180,8 @@ def api_command(state: dict, argv: list[str]) -> int:
             state["reads"] = state.get("reads", 0) + 1
             if fails.get("read") is not None and state["reads"] >= fails["read"]:
                 return fail("HTTP 502: Bad Gateway")
+            if fails.get("read_once") == state["reads"]:
+                return fail("HTTP 502: Bad Gateway")
             return emit(pages(state, state["comments"].get(issue_key, []), query, paginate), lines)
         if method == "POST":
             mode = fails.pop("post", None)
@@ -206,6 +209,8 @@ def api_command(state: dict, argv: list[str]) -> int:
         mode = fails.pop("label", None)
         if mode == "error":
             return fail("HTTP 502: Bad Gateway")
+        if mode == "taken":
+            issue["labels"].remove(name)
         if name not in issue.get("labels", []):
             return fail("gh: Label does not exist (HTTP 404)")
         issue["labels"].remove(name)
@@ -218,12 +223,18 @@ def api_command(state: dict, argv: list[str]) -> int:
 
 
 def issue_list(state: dict, argv: list[str]) -> int:
-    """gh issue list, with only the flags the merge step's query uses."""
+    """gh issue list, with only the flags a claim's query uses."""
     opts = dict(zip(argv[::2], argv[1::2]))
     if len(argv) % 2 or set(opts) - {"--repo", "--label", "--state", "--search", "--limit", "--json"}:
         return fail(f"fake gh: unsupported issue list {argv}")
     if "--repo" not in opts or opts.get("--search", "sort:created-asc") != "sort:created-asc":
         return fail("fake gh: issue list needs --repo, and sorts only by sort:created-asc")
+    broken = state["fail"].pop("queue", None)
+    if broken == "error":
+        return fail("HTTP 502: Bad Gateway")
+    if broken is not None:
+        print(broken)
+        return 0
     found = []
     for key, issue in sorted(state["issues"].items(), key=lambda kv: int(kv[0].split("#")[1])):
         if (key.split("#")[0].lower() != opts["--repo"].lower() or issue.get("pull_request")

@@ -17,6 +17,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -140,6 +141,8 @@ class Scenario:
             if args[:2] in (["worktree", "create"], ["agent", "launch"]):
                 return "replay" if "--retry-launch" in args else "launch"
             return "rename" if args[:2] == ["worktree", "set"] else "current"
+        if args[:2] == ["issue", "list"]:
+            return "queue"
         method = args[args.index("-X") + 1] if "-X" in args else "GET"
         endpoint = next(a for a in args[1:] if a.startswith("repos/") or a == "user")
         if method == "DELETE":
@@ -353,7 +356,8 @@ class FreshStartTests(StartTestCase):
         s.start(claim=True)
         for call in s.gh["log"]:
             if call[:2] != ["api", "user"]:
-                self.assertTrue(any(a.startswith(f"repos/{REPO}/") for a in call), call)
+                self.assertTrue(any(a.startswith(f"repos/{REPO}/") for a in call) or
+                                call[:4] == ["issue", "list", "--repo", REPO], call)
 
     def test_a_dry_run_posts_claims_and_launches_nothing(self):
         s = self.scenario()
@@ -593,7 +597,7 @@ class InterruptionTests(StartTestCase):
             self.assertIn("label was claimed and stays off", s.gh["comments"][ISSUE][0]["body"])
         self.interrupted("refused after a claim", True, arrange,
                          (4, "start failed: Orca refused the launch, and nothing was created"),
-                         (1, "not started: the `agent-ready` label is already off #5"), check)
+                         (1, "not started: no open issue has the `agent-ready` label, so #5 was claimed"), check)
 
     def test_a_label_deletion_whose_outcome_is_unknown_keeps_the_record(self):
         for mode, labels in (("error", [LABEL]), ("lost", [])):
@@ -662,6 +666,14 @@ class SecondStartTests(StartTestCase):
     def test_a_label_the_owner_already_removed_starts_nothing(self):
         s = self.scenario()
         s.gh["issues"][ISSUE]["labels"] = []
+        out = s.start(from_pr=PR, claim=True)
+        self.assertResult(out, 1, "not started: no open issue has the `agent-ready` label, so #5 was claimed or held "
+                                  "elsewhere")
+        self.assertEqual((s.kinds(), s.launches()), ([], []))
+
+    def test_a_label_another_session_takes_first_starts_nothing(self):
+        s = self.scenario()
+        s.gh["fail"]["label"] = "taken"  # #5 is still the oldest when this run checks
         out = s.start(from_pr=PR, claim=True)
         self.assertResult(out, 1, "not started: the `agent-ready` label is already off #5, so it was claimed or "
                                   "held elsewhere")
@@ -761,6 +773,79 @@ class SecondStartTests(StartTestCase):
         s.comment(ISSUE, "Started implementer for #5 in Implementer: #5 old on feat/5-old.")
         self.assertResult(s.start(), 0, "already started: implementer for #5 in Implementer: #5 old on feat/5-old")
         self.assertEqual(s.launches(), [])
+
+
+class OldestClaimTests(StartTestCase):
+    """--claim-label starts an issue only while it's the oldest open one with the label."""
+
+    OLDER, NEWER = "acme/widgets#3", "acme/widgets#12"
+
+    def claim(self, s: Scenario, *extra: str) -> subprocess.CompletedProcess:
+        return s.start(*extra, from_pr=PR, claim=True)
+
+    def assertUntouched(self, s: Scenario) -> None:
+        self.assertEqual((s.kinds(), s.labels(), s.launches()), ([], [LABEL], []))
+        self.assertFalse(set(s.calls) & {"post", "patch", "claim", "delete", "launch", "rename"}, s.calls)
+
+    def test_only_the_oldest_open_issue_with_the_label_is_claimed(self):
+        s = self.scenario()
+        s.add_issue(self.NEWER, labels=[LABEL])
+        s.add_issue(self.OLDER, labels=[LABEL])
+        for extra in (["--dry-run"], []):
+            with self.subTest(extra=extra):
+                self.assertResult(self.claim(s, *extra), 1,
+                                  "not started: the oldest open `agent-ready` issue is #3, not #5")
+                self.assertUntouched(s)
+        s.gh["issues"][self.OLDER]["state"] = "closed"
+        self.assertResult(self.claim(s), 0, "started: implementer for #5")
+        self.assertEqual((s.labels(), s.labels(self.NEWER)), ([], [LABEL]))
+
+    def test_a_queue_that_cannot_be_read_claims_nothing_and_is_read_again(self):
+        for reply in ("error", "", "null", "{}", '[{"title": "no number"}]'):
+            with self.subTest(reply=reply):
+                s = self.scenario()
+                s.gh["fail"]["queue"] = reply
+                out = self.claim(s)
+                self.assertResult(out, 1, "not started: couldn't read which open `agent-ready` issue is oldest: ")
+                self.assertEqual(out.stdout.splitlines()[-1], "next: run this again")
+                self.assertUntouched(s)
+                self.assertResult(self.claim(s), 0, "started: implementer for #5")
+
+    def test_a_start_already_recorded_is_settled_without_the_queue(self):
+        def older(s):
+            s.add_issue(self.OLDER, labels=[LABEL])
+
+        def unreadable(s):
+            s.gh["fail"]["queue"] = "error"
+
+        for change in (older, unreadable):
+            with self.subTest(change=change.__name__):
+                s = self.scenario()
+                s.orca["modes"] = ["lost"]
+                self.assertResult(self.claim(s), 3, "unknown: Orca didn't confirm the launch")
+                change(s)
+                for prefix in ("started:", "already started:"):  # the replay, then the report
+                    self.assertResult(self.claim(s), 0, prefix)
+                    self.assertNotIn("queue", s.calls)
+                self.assertEqual((len(s.launches()), len(s.replays())), (1, 1))
+
+    def test_a_start_that_claims_no_label_never_looks_at_the_queue(self):
+        for source, from_pr in SOURCES.items():
+            with self.subTest(source=source):
+                s = self.scenario()
+                s.add_issue(self.OLDER, labels=[LABEL])
+                self.assertResult(s.start(from_pr=from_pr), 0, "started: implementer for #5")
+                self.assertNotIn("queue", s.calls)
+                self.assertEqual(s.labels(), [LABEL])
+
+    def test_the_report_names_an_issue_with_the_query_the_claim_checks(self):
+        report = (ROOT / "skills" / "implementer" / "references" / "report.md").read_text(encoding="utf-8")
+        documented, = [shlex.split(line)[1:] for line in report.splitlines()
+                       if line.strip().startswith("gh issue list --label agent-ready")]
+        s = self.scenario()
+        self.claim(s, "--dry-run")
+        asked, = [call for call in s.gh["log"] if call[:2] == ["issue", "list"]]
+        self.assertEqual([a for a in asked if a not in ("--repo", REPO)], documented)
 
 
 class ResultLineTests(StartTestCase):

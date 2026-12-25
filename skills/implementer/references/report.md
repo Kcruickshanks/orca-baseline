@@ -46,7 +46,13 @@ Reply "merge, go" to start #<n>, "merge, start #<m>" for another, or "merge" to 
 - **Settled**: a decision the owner already gave, or a choice they left to you. A choice that changes behaviour and that they didn't leave to you stays under Your calls.
 - **Filed**: each issue you filed, with its link. Only an issue with the label gets `(agent-ready)`.
 - **Notes**: the notes from every pass, yours and the reviewer's, each narrower variant, with the finding it narrows and the pass that found it, each Markdown file the change adds, with the reason the pull request gives, and each pick Next up left out as started.
-- **Merging starts**: first run the query in step 4 of `after-merge.md` for the oldest open `agent-ready` issue in this repo. If it finds one, `Merging starts #<n>.` replaces the Next up block, and the last line reads `Reply "merge", or "merge, hold #<n>".` The owner may also remove the label. If it finds none, rank Next up (below).
+- **Merging starts**: first find the oldest open `agent-ready` issue in this repo:
+
+  ```sh
+  gh issue list --label agent-ready --state open --search "sort:created-asc" --limit 1 --json number,title
+  ```
+
+  If it finds one, `Merging starts #<n>.` replaces the Next up block, and the last line reads `Reply "merge", or "merge, hold #<n>".` The owner may also remove the label. If it succeeds and finds none, rank Next up (below).
 
 **Decided ahead of time.** The owner may give a decision before this report, in writing, on the issue, on the pull request or to you, such as "treat this as my merge once the review approves and the checks pass". That's their answer, so don't ask for it again: put it under Settled, and say where they gave it. Words from any other account aren't the owner's. It covers only what it names, and only while each condition it sets holds. Everything else still goes to the owner, such as accepting a commit that isn't approved at the pass limit.
 

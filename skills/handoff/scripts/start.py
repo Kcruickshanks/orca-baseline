@@ -29,13 +29,15 @@ A start, in order:
    again. Anything else exits 3 and launches nothing. The source is the merged pull request given as `--from-pr`,
    or else the caller's Orca workspace; for a merge's start, a record of the same pick in another role also counts,
    because a merge authorizes one start. A `Starting` record from another source exits 1.
-4. With no record, and the issue open, it posts `Starting`, reads again, and stops if an earlier record for the
-   same pick and role is there, deleting its own. With `--claim-label`, it then removes the label: if the label is
-   already gone it deletes its record and stops, and if the outcome is unknown it keeps the record and exits 3.
-   It creates the workspace with the agent, saves Orca's operation ID, renames the workspace, and posts `Started`
-   only when Orca's reply shows the prompt was delivered (`journaled` or `handed-to-terminal`). It never sends the
-   prompt a second time.
-5. On a definite refusal it replaces `Starting` with `Start failed` and exits 4. On a lost reply it saves Orca's
+4. With no record, and the issue open, `--claim-label` first checks that the pick is the oldest open issue with that
+   label. If another issue is, none is, or GitHub can't say, it exits 1 with nothing posted. Every run that finds no
+   record checks again, so a failed read never lets a later run skip it.
+5. It posts `Starting`, reads again, and stops if an earlier record for the same pick and role is there, deleting
+   its own. With `--claim-label`, it then removes the label: if the label is already gone it deletes its record and
+   stops, and if the outcome is unknown it keeps the record and exits 3. It creates the workspace with the agent,
+   saves Orca's operation ID, renames the workspace, and posts `Started` only when Orca's reply shows the prompt was
+   delivered (`journaled` or `handed-to-terminal`). It never sends the prompt a second time.
+6. On a definite refusal it replaces `Starting` with `Start failed` and exits 4. On a lost reply it saves Orca's
    operation ID and exits 3, and a rerun on this machine replays it. A failed rename is reported and doesn't undo
    a confirmed start.
 
@@ -292,6 +294,23 @@ def delete(endpoint: str) -> tuple[bool, str, bool]:
     if out.returncode == 0:
         return True, "", False
     return False, first_error(out), not_found(out)
+
+
+def oldest_with(label: str, repo: str) -> int | None:
+    """The oldest open issue with the label, or None if there is none: the query the implementer's report names an
+    issue from (its references/report.md), so the claim follows the same order."""
+    what = f"which open `{label}` issue is oldest"
+    out = gh("issue", "list", "--repo", repo, "--label", label, "--state", "open", "--search", "sort:created-asc",
+             "--limit", "1", "--json", "number,title")
+    if out.returncode != 0:
+        raise ReadError(f"couldn't read {what}: {first_error(out)}")
+    try:
+        found = json.loads(out.stdout)
+        if found == []:
+            return None
+        return int(found[0]["number"])
+    except (ValueError, TypeError, LookupError):
+        raise ReadError(f"couldn't read {what}: gh's reply isn't a list of issues") from None
 
 
 # --- records ----------------------------------------------------------------------------------
@@ -672,6 +691,10 @@ def start_pick(a: argparse.Namespace) -> int:
                       f"report it; if that session has stopped, {OWNER}")
     if (issue.get("state") or "").lower() != "open":
         raise Refused(f"#{pick.issue} is closed", "start nothing, and report that it closed")
+    if a.claim_label and (oldest := oldest_with(a.claim_label, a.repo)) != pick.issue:
+        raise Refused(f"the oldest open `{a.claim_label}` issue is #{oldest}, not #{pick.issue}" if oldest else
+                      f"no open issue has the `{a.claim_label}` label, so #{pick.issue} was claimed or held elsewhere",
+                      "start nothing, and report it")
 
     topic = a.topic or f"item-{pick.item}"
     name = f"{pick.issue}-{topic}"
@@ -922,7 +945,8 @@ def main() -> int:
     p.add_argument("--effort", help="the reasoning effort to start the agent on")
     p.add_argument("--prompt-file", help="a UTF-8 file holding the starter prompt")
     p.add_argument("--from-pr", help="the merged pull request whose merge reply authorized this start")
-    p.add_argument("--claim-label", help="remove this label from the issue before launching, as the claim")
+    p.add_argument("--claim-label", help="start the issue only while it's the oldest open one with this label, and "
+                                         "remove the label before launching, as the claim")
     p.add_argument("--handoff", help="with --continue, the link to the handoff's task-state comment")
     p.add_argument("--dry-run", action="store_true", help="read and report, but post, claim and launch nothing")
     a = p.parse_args()
